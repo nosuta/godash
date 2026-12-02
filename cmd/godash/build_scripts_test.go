@@ -116,6 +116,26 @@ func TestWebScriptsProvideSqliteAssets(t *testing.T) {
 	}
 }
 
+// TestWebBuildUsesToolchainWasmExec guards the TinyGo glue contract: TinyGo's
+// runtime import set changes between releases (0.45 added runtime.walltime), so
+// the release build must copy the wasm_exec.js that ships with the compiling
+// toolchain instead of a vendored copy that silently drifts.
+func TestWebBuildUsesToolchainWasmExec(t *testing.T) {
+	e := sampleEnv()
+	for name, s := range map[string]string{
+		"web-build":       buildScriptWebBuild(e),
+		"web-build-shell": webBuildShell(""),
+		"tinygo":          wasmTinyGoScript(),
+	} {
+		if !strings.Contains(s, `$(tinygo env TINYGOROOT)/targets/wasm_exec.js`) {
+			t.Errorf("%s must copy wasm_exec.js from the TinyGo toolchain:\n%s", name, s)
+		}
+		if strings.Contains(s, "tinygo_wasm_exec.js") {
+			t.Errorf("%s must not use a vendored wasm_exec.js:\n%s", name, s)
+		}
+	}
+}
+
 // TestSqliteOpfsDeletePatchString guards the Chromium OPFS quota workaround:
 // the patch must replace every SQLite proxy removeEntry() call, insert the
 // truncate-then-delete helper once, and be idempotent.

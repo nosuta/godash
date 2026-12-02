@@ -263,9 +263,12 @@ func wasmExecScript() string {
 	return `cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/`
 }
 
-// wasmExecTinyGoScript copies the patched tinygo_wasm_exec.js into web/.
+// wasmExecTinyGoScript copies the wasm_exec.js from the TinyGo toolchain that
+// compiles the worker. TinyGo's runtime imports change between releases (0.45
+// added gojs.runtime.walltime), so a vendored copy drifts and the worker fails
+// to instantiate after a toolchain bump.
 func wasmExecTinyGoScript() string {
-	return `cp tinygo_wasm_exec.js web/wasm_exec.js`
+	return `cp "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" web/wasm_exec.js`
 }
 
 // wasmFullScript builds the WASM worker using the standard Go compiler. The

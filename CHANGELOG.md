@@ -1,3 +1,13 @@
+## 2.8.2
+
+* `godash web build` now copies `wasm_exec.js` from the TinyGo toolchain that
+  compiles the worker (`$(tinygo env TINYGOROOT)/targets/wasm_exec.js`) instead
+  of a vendored snapshot. TinyGo 0.45's runtime imports `gojs.runtime.walltime`,
+  which the snapshot did not provide, so release workers failed to instantiate
+  with `Import #4 "gojs" "runtime.walltime": function import requires a
+  callable`. `godash prepare` no longer writes a stale `web/wasm_exec.js`, and a
+  regression test guards the toolchain-sourced glue.
+
 ## 2.8.1
 
 * Bumped `github.com/nosuta/go-wasmsqlite` to v0.5.0. SQLite failures (missing

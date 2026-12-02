@@ -24,9 +24,8 @@ A minimal Flutter + Go/TinyGo project template powered by [godash](https://githu
 - `core.env` — your NDK path, lib name, etc.
 
 Everything else (the `main*.go` wiring, the RPC dispatch, the web worker
-template, the TinyGo `wasm_exec.js`, the licenses template, the native
-bridge plugin) is owned by godash and regenerated/extracted on every
-`godash prepare` or build.
+template, the licenses template, the native bridge plugin) is owned by godash
+and regenerated/extracted on every `godash prepare` or build.
 
 ## SQLite persistence
 

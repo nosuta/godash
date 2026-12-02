@@ -88,9 +88,6 @@ func ensureWebAssets(projectRoot string) error {
 	if err != nil {
 		return fmt.Errorf("extract web assets: %w", err)
 	}
-	if err := assets.WriteTinygoWasmExec(projectRoot); err != nil {
-		return fmt.Errorf("write wasm_exec.js: %w", err)
-	}
 	scroll, err := assets.WriteScrollWorker(projectRoot)
 	if err != nil {
 		return fmt.Errorf("write scroll_worker.js: %w", err)

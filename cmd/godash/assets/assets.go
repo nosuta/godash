@@ -1,6 +1,6 @@
-// Package assets embeds the web platform assets, patched wasm_exec.js,
-// scroll worker placeholder, and licenses template so the godash CLI can
-// materialise them in a project without vendoring them in the template tree.
+// Package assets embeds the web platform assets, scroll worker placeholder, and
+// licenses template so the godash CLI can materialise them in a project without
+// vendoring them in the template tree.
 package assets
 
 import (
@@ -27,9 +27,6 @@ var webFS embed.FS
 //
 //go:embed all:_template
 var templateFS embed.FS
-
-//go:embed tinygo_wasm_exec.js
-var tinygoWasmExecJS []byte
 
 //go:embed scroll_worker.js
 var scrollWorkerJS []byte
@@ -264,12 +261,6 @@ func isSHA256Hex(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
-}
-
-// WriteTinygoWasmExec writes the patched wasm_exec.js (for TinyGo builds)
-// to <projectRoot>/web/wasm_exec.js.
-func WriteTinygoWasmExec(projectRoot string) error {
-	return writeIfChanged(filepath.Join(projectRoot, "web", "wasm_exec.js"), tinygoWasmExecJS, 0644)
 }
 
 // ExtractTemplate writes the embedded project template into dst, preserving
