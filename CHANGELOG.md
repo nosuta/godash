@@ -1,3 +1,13 @@
+## 2.9.0
+
+* `godash web build` now compiles its worker with the **standard Go**
+  toolchain by default instead of TinyGo. TinyGo's wasm heap doubles when free
+  space falls below half and never shrinks, so a long-lived worker could jump
+  from 768 MiB to 1.5 GiB with a few hundred MiB live. Standard Go follows a GC
+  goal and honours `runtime/debug.SetMemoryLimit`; the worker binary grows from
+  about 18 MB to 34 MB. Set `GODASH_WEB_TINYGO=1` to keep the smaller TinyGo
+  worker (which still uses `-gc=precise`).
+
 ## 2.8.3
 
 * `godash web build` compiles the release worker with TinyGo's `-gc=precise`

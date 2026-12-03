@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -159,13 +160,13 @@ func webRunCommand(forwarded string) string {
 }
 
 // webBuildShell is the target-specific shell for `godash web build` (run after
-// protobuf generation + wiring): ensure the sqlite web assets, build the TinyGo
+// protobuf generation + wiring): ensure the sqlite web assets, build the
 // worker, generate licenses, then build the Flutter bundle. forwarded is the
 // pre-quoted Flutter argument string from the CLI (empty for none); godash's
 // required build flags come last so they win over a conflicting user flag.
 func webBuildShell(forwarded string) string {
 	return ensureSqliteWebAssetsScript() + "\n" +
-		wasmTinyGoScript() + "\n" +
+		wasmReleaseScript() + "\n" +
 		applyGoLicensesScript() + "\n" +
 		`flutter build web` + forwarded + ` --wasm --release`
 }
@@ -290,6 +291,27 @@ func wasmTinyGoScript() string {
 	return wasmExecTinyGoScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -gc=precise -o ../web/worker.wasm
 ` + updateGoBuildVersionScript()
+}
+
+// wasmStdScript builds the release worker with the standard Go toolchain. Its
+// heap grows by the GC goal instead of TinyGo's fixed "keep half the wasm heap
+// free, then double" policy, and runtime/debug.SetMemoryLimit is honoured. The
+// binary is larger (~34 MB vs ~18 MB) but the heap is far more predictable.
+func wasmStdScript() string {
+	return wasmExecScript() + "\n" + `go mod -C go download
+GOOS=js GOARCH=wasm go build -C go -ldflags='-w -s' -o ../web/worker.wasm
+` + updateGoBuildVersionScript()
+}
+
+// wasmReleaseScript selects the release worker compiler. Standard Go is the
+// default; GODASH_WEB_TINYGO=1 keeps the smaller TinyGo worker.
+func wasmReleaseScript() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GODASH_WEB_TINYGO"))) {
+	case "1", "true", "yes", "on":
+		return wasmTinyGoScript()
+	default:
+		return wasmStdScript()
+	}
 }
 
 // updateGoBuildVersionScript regenerates lib/version/version.dart using

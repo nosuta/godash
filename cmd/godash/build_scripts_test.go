@@ -120,28 +120,39 @@ func TestWebScriptsProvideSqliteAssets(t *testing.T) {
 // runtime import set changes between releases (0.45 added runtime.walltime), so
 // the release build must copy the wasm_exec.js that ships with the compiling
 // toolchain instead of a vendored copy that silently drifts.
-func TestWebBuildUsesToolchainWasmExec(t *testing.T) {
+func TestWebBuildUsesMatchingWasmExec(t *testing.T) {
+	t.Setenv("GODASH_WEB_TINYGO", "")
 	e := sampleEnv()
 	for name, s := range map[string]string{
 		"web-build":       buildScriptWebBuild(e),
 		"web-build-shell": webBuildShell(""),
-		"tinygo":          wasmTinyGoScript(),
+		"std":             wasmStdScript(),
 	} {
-		if !strings.Contains(s, `$(tinygo env TINYGOROOT)/targets/wasm_exec.js`) {
-			t.Errorf("%s must copy wasm_exec.js from the TinyGo toolchain:\n%s", name, s)
+		if !strings.Contains(s, `$(go env GOROOT)/lib/wasm/wasm_exec.js`) {
+			t.Errorf("%s must copy wasm_exec.js from the Go toolchain:\n%s", name, s)
 		}
-		if strings.Contains(s, "tinygo_wasm_exec.js") {
-			t.Errorf("%s must not use a vendored wasm_exec.js:\n%s", name, s)
-		}
+	}
+	if s := wasmTinyGoScript(); !strings.Contains(s, `$(tinygo env TINYGOROOT)/targets/wasm_exec.js`) {
+		t.Errorf("tinygo worker must copy wasm_exec.js from the TinyGo toolchain:\n%s", s)
+	}
+	if strings.Contains(wasmStdScript(), "tinygo_wasm_exec.js") {
+		t.Error("std worker must not use a vendored wasm_exec.js")
 	}
 }
 
-// TestWebReleaseUsesPreciseGC guards the TinyGo memory fix: the conservative
-// collector can retain unreachable Web worker objects, and wasm memory never
-// shrinks, so the release worker must use the precise collector.
-func TestWebReleaseUsesPreciseGC(t *testing.T) {
+// TestWebReleaseCompilerSwitch guards the release compiler selection: standard
+// Go is the memory-predictable default and TinyGo remains an opt-in.
+func TestWebReleaseCompilerSwitch(t *testing.T) {
+	t.Setenv("GODASH_WEB_TINYGO", "")
+	if s := wasmReleaseScript(); !strings.Contains(s, "GOOS=js GOARCH=wasm go build") {
+		t.Errorf("default release worker must use standard Go:\n%s", s)
+	}
+	t.Setenv("GODASH_WEB_TINYGO", "1")
+	if s := wasmReleaseScript(); !strings.Contains(s, "tinygo build") {
+		t.Errorf("GODASH_WEB_TINYGO=1 must select TinyGo:\n%s", s)
+	}
 	if s := wasmTinyGoScript(); !strings.Contains(s, "-gc=precise") {
-		t.Errorf("release worker must use the precise GC:\n%s", s)
+		t.Errorf("TinyGo worker must use the precise GC:\n%s", s)
 	}
 }
 
