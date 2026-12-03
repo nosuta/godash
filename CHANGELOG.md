@@ -1,3 +1,11 @@
+## 2.9.4
+
+* `fetch.FetchLimit` bounds a GET while reading: the native path checks
+  `Content-Length` and uses a limited reader, and the TinyGo/browser path checks
+  the header and the ArrayBuffer length before copying into Go memory. This
+  keeps an oversized media response from permanently growing the worker's wasm
+  heap. The upload response body is likewise capped at 1 MiB.
+
 ## 2.9.3
 
 * `GODASH_WEB_NO_WASM=1 godash web build` builds Dart2JS + CanvasKit instead

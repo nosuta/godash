@@ -28,4 +28,15 @@ func TestFetchBinaryBody(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("Fetch body corrupted: got %d bytes, want %d", len(got), len(want))
 	}
+
+	// An oversized body must be rejected before it is copied into the Go heap
+	// (wasm memory never shrinks).
+	if _, err := FetchLimit(context.Background(), url, 16); err == nil {
+		t.Fatal("FetchLimit should reject a body larger than the limit")
+	}
+	if small, err := FetchLimit(context.Background(), url, len(want)); err != nil {
+		t.Fatalf("FetchLimit at the exact size: %v", err)
+	} else if !bytes.Equal(small, want) {
+		t.Fatalf("FetchLimit body corrupted")
+	}
 }

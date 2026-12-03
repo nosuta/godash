@@ -50,3 +50,26 @@ func TestFetchBadURL(t *testing.T) {
 		t.Fatal("Fetch on an unreachable URL should error")
 	}
 }
+
+func TestFetchLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("0123456789"))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	if _, err := FetchLimit(ctx, srv.URL, 5); err == nil {
+		t.Fatal("FetchLimit should reject a body larger than the limit")
+	}
+	got, err := FetchLimit(ctx, srv.URL, 10)
+	if err != nil {
+		t.Fatalf("FetchLimit at the exact size: %v", err)
+	}
+	if string(got) != "0123456789" {
+		t.Fatalf("FetchLimit body = %q", got)
+	}
+	// An unbounded fetch keeps working for callers that opt out.
+	if _, err := FetchLimit(ctx, srv.URL, 0); err != nil {
+		t.Fatalf("FetchLimit unlimited: %v", err)
+	}
+}

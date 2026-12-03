@@ -5,15 +5,31 @@ package fetch
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"syscall/js"
 )
+
+// maxPutResponseBytes bounds the response body an upload reads back (see the
+// standard-Go variant).
+const maxPutResponseBytes = 1 << 20
 
 // uint8Array is the Uint8Array constructor. Wrapping the fetched ArrayBuffer in
 // one lets js.CopyBytesToGo copy raw bytes into Go memory.
 var uint8Array = js.Global().Get("Uint8Array")
 
 // Fetch performs a GET with the browser Fetch API and returns the response body
-// as raw bytes.
+// as raw bytes. It is unbounded; callers that handle untrusted or user-supplied
+// URLs should use FetchLimit.
+func Fetch(ctx context.Context, url string) ([]byte, error) {
+	return FetchLimit(ctx, url, 0)
+}
+
+// FetchLimit performs a GET with the browser Fetch API and returns at most
+// maxBytes of the response body. The Content-Length header is checked before
+// the body is read, and the ArrayBuffer's byte length is checked before it is
+// copied into the Go heap, so an oversized response does not grow the worker's
+// wasm memory (which never shrinks). maxBytes <= 0 keeps the unbounded
+// behavior.
 //
 // The TinyGo release build has no fetch-backed net/http Transport, so this is
 // the worker's network primitive. The body must be read as an ArrayBuffer, not
@@ -21,7 +37,7 @@ var uint8Array = js.Global().Get("Uint8Array")
 // blobs (images, video, AES-GCM ciphertext), so every media fetch returned
 // mangled bytes on the release build even though the standard-Go dev build
 // (net/http) was correct.
-func Fetch(ctx context.Context, url string) ([]byte, error) {
+func FetchLimit(ctx context.Context, url string, maxBytes int64) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -52,12 +68,30 @@ func Fetch(ctx context.Context, url string) ([]byte, error) {
 
 		resp := args[0]
 		status := resp.Get("status").Int()
+		// Most servers send a length, so reject an oversized download before
+		// its ArrayBuffer is even allocated.
+		if maxBytes > 0 {
+			cl := resp.Get("headers").Call("get", "content-length")
+			if !cl.IsUndefined() && !cl.IsNull() {
+				if n, err := strconv.ParseInt(cl.String(), 10, 64); err == nil && n > maxBytes {
+					errCh <- fmt.Errorf("fetch: body is %d bytes, limit %d", n, maxBytes)
+					return nil
+				}
+			}
+		}
 		bodySuccess = js.FuncOf(func(this js.Value, args []js.Value) any {
 			bodySuccess.Release()
 			bodyFailure.Release()
 
 			view := uint8Array.New(args[0])
-			body := make([]byte, view.Get("byteLength").Int())
+			length := view.Get("byteLength").Int()
+			// Check before make: wasm linear memory grows but never shrinks,
+			// so copying an oversized body would permanently raise the floor.
+			if maxBytes > 0 && int64(length) > maxBytes {
+				errCh <- fmt.Errorf("fetch: body exceeds %d bytes", maxBytes)
+				return nil
+			}
+			body := make([]byte, length)
 			js.CopyBytesToGo(body, view)
 			if status != 200 && status != 204 {
 				errCh <- fmt.Errorf("fetch failed: %d", status)
@@ -148,7 +182,12 @@ func Put(ctx context.Context, url, contentType string, body []byte, headers map[
 			bodyFailure.Release()
 
 			res := uint8Array.New(args[0])
-			out := make([]byte, res.Get("byteLength").Int())
+			length := res.Get("byteLength").Int()
+			if length > maxPutResponseBytes {
+				errCh <- fmt.Errorf("put: response exceeds %d bytes", maxPutResponseBytes)
+				return nil
+			}
+			out := make([]byte, length)
 			js.CopyBytesToGo(out, res)
 			if status < 200 || status >= 300 {
 				errCh <- fmt.Errorf("put failed: %d %s", status, string(out))
