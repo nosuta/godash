@@ -1,3 +1,12 @@
+## 2.9.2
+
+* `worker.js` imports `wasm_exec.js` and `sqlite3.js` with the worker's own
+  `?v=` cache-buster. A browser could keep the previous TinyGo glue after a
+  standard-Go worker was deployed, failing with
+  `Import #0 "gojs" "runtime.scheduleTimeoutEvent": function import requires a
+  callable`. The standard-Go build also asserts that `wasm_exec.js` contains
+  that standard import before Flutter copies it.
+
 ## 2.9.1
 
 * `godash web build` now splits the worker wasm into 20 MiB parts and writes a

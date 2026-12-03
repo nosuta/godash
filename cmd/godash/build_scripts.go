@@ -259,9 +259,11 @@ xcodebuild -create-xcframework \
 		e.MacosFrameworkDir, e.LibName, e.MacosPluginDir, e.MacosFrameworkDir)
 }
 
-// wasmExecScript copies the standard Go wasm_exec.js into web/.
+// wasmExecScript copies the standard Go wasm_exec.js into web/. The grep guards
+// against a stale TinyGo glue file: the standard worker imports
+// gojs.runtime.scheduleTimeoutEvent, which TinyGo's wasm_exec.js lacks.
 func wasmExecScript() string {
-	return `cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/`
+	return `cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/ && grep -q "runtime.scheduleTimeoutEvent" web/wasm_exec.js`
 }
 
 // wasmExecTinyGoScript copies the wasm_exec.js from the TinyGo toolchain that

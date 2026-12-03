@@ -78,7 +78,7 @@ globalThis.sqlite3InitModuleState = {
 };
 
 try {
-    importScripts(baseUrl + "wasm_exec.js");
+    importScripts(baseUrl + "wasm_exec.js" + self.location.search);
     console.log("wasm_exec.js loaded");
 } catch (e) {
     console.error("Failed to load wasm_exec.js:", e);
@@ -87,7 +87,7 @@ try {
 }
 
 try {
-    importScripts(baseUrl + "sqlite3.js");
+    importScripts(baseUrl + "sqlite3.js" + self.location.search);
     console.log("sqlite3.js loaded");
 } catch (e) {
     console.error("Failed to load sqlite3.js:", e);
