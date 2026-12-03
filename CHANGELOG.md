@@ -1,3 +1,11 @@
+## 2.8.3
+
+* `godash web build` compiles the release worker with TinyGo's `-gc=precise`
+  collector instead of the default conservative one. Conservative stack
+  scanning can keep unreachable objects alive, and a wasm linear heap never
+  shrinks: a long-lived worker could double its heap to 1.5 GiB while its live
+  set was only a few hundred MiB. Precise GC keeps the Web heap bounded.
+
 ## 2.8.2
 
 * `godash web build` now copies `wasm_exec.js` from the TinyGo toolchain that

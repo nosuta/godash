@@ -281,10 +281,14 @@ GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker
 ` + updateGoBuildVersionScript()
 }
 
-// wasmTinyGoScript builds the WASM worker using TinyGo.
+// wasmTinyGoScript builds the WASM worker using TinyGo. The precise GC matters
+// on Web: TinyGo's default conservative collector can keep unreachable objects
+// alive through stale stack words, and the wasm linear heap never shrinks. A
+// long-lived worker could then double its heap to 1.5 GiB even though the live
+// set was a few hundred MiB.
 func wasmTinyGoScript() string {
 	return wasmExecTinyGoScript() + "\n" + `go mod -C go download
-GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -o ../web/worker.wasm
+GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -gc=precise -o ../web/worker.wasm
 ` + updateGoBuildVersionScript()
 }
 

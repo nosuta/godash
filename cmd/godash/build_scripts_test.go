@@ -136,6 +136,15 @@ func TestWebBuildUsesToolchainWasmExec(t *testing.T) {
 	}
 }
 
+// TestWebReleaseUsesPreciseGC guards the TinyGo memory fix: the conservative
+// collector can retain unreachable Web worker objects, and wasm memory never
+// shrinks, so the release worker must use the precise collector.
+func TestWebReleaseUsesPreciseGC(t *testing.T) {
+	if s := wasmTinyGoScript(); !strings.Contains(s, "-gc=precise") {
+		t.Errorf("release worker must use the precise GC:\n%s", s)
+	}
+}
+
 // TestSqliteOpfsDeletePatchString guards the Chromium OPFS quota workaround:
 // the patch must replace every SQLite proxy removeEntry() call, insert the
 // truncate-then-delete helper once, and be idempotent.
