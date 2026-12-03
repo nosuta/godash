@@ -1,3 +1,10 @@
+## 2.9.1
+
+* `godash web build` now splits the worker wasm into 20 MiB parts and writes a
+  `worker.wasm.parts` manifest; `worker.js` fetches and concatenates them.
+  Cloudflare Pages rejects individual assets above 25 MiB, which the 36 MiB
+  standard-Go worker exceeded.
+
 ## 2.9.0
 
 * `godash web build` now compiles its worker with the **standard Go**

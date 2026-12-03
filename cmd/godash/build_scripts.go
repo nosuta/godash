@@ -279,7 +279,21 @@ func wasmExecTinyGoScript() string {
 func wasmFullScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker.wasm
-` + updateGoBuildVersionScript()
+` + splitWasmScript() + updateGoBuildVersionScript()
+}
+
+// splitWasmScript splits the worker into chunks below Cloudflare Pages' 25 MiB
+// per-file limit. worker.js fetches worker.wasm.parts and concatenates the
+// numbered parts before instantiation. A single-part build still gets a
+// manifest, so the loader never probes for the unsplit file.
+func splitWasmScript() string {
+	return `
+rm -f web/worker.wasm.parts web/worker.wasm.part.*
+split -b 20971520 -d -a 1 web/worker.wasm web/worker.wasm.part.
+parts=$(ls web/worker.wasm.part.* | wc -l | tr -d ' ')
+printf '%s\n' "$parts" > web/worker.wasm.parts
+rm -f web/worker.wasm
+`
 }
 
 // wasmTinyGoScript builds the WASM worker using TinyGo. The precise GC matters
@@ -290,7 +304,7 @@ GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker
 func wasmTinyGoScript() string {
 	return wasmExecTinyGoScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -gc=precise -o ../web/worker.wasm
-` + updateGoBuildVersionScript()
+` + splitWasmScript() + updateGoBuildVersionScript()
 }
 
 // wasmStdScript builds the release worker with the standard Go toolchain. Its
@@ -300,7 +314,7 @@ GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -gc=precise 
 func wasmStdScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm go build -C go -ldflags='-w -s' -o ../web/worker.wasm
-` + updateGoBuildVersionScript()
+` + splitWasmScript() + updateGoBuildVersionScript()
 }
 
 // wasmReleaseScript selects the release worker compiler. Standard Go is the

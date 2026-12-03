@@ -118,13 +118,46 @@ if (!WebAssembly.instantiateStreaming) {
     };
 }
 
+// fetchWasm loads the worker bytes. The build splits worker.wasm into parts
+// below Cloudflare Pages' 25 MiB limit and writes worker.wasm.parts (the part
+// count); the unsplit file remains as a fallback for a source checkout.
+async function fetchWasm(go) {
+    const search = self.location.search;
+    try {
+        const manifest = await fetch("worker.wasm.parts" + search);
+        if (manifest.ok) {
+            const count = Number.parseInt((await manifest.text()).trim(), 10);
+            if (Number.isInteger(count) && count > 0) {
+                const parts = await Promise.all(
+                    Array.from({ length: count }, (_, i) =>
+                        fetch("worker.wasm.part." + i + search).then((r) => {
+                            if (!r.ok) throw new Error("worker.wasm.part." + i + ": HTTP " + r.status);
+                            return r.arrayBuffer();
+                        })
+                    )
+                );
+                const size = parts.reduce((n, part) => n + part.byteLength, 0);
+                const bytes = new Uint8Array(size);
+                let offset = 0;
+                for (const part of parts) {
+                    bytes.set(new Uint8Array(part), offset);
+                    offset += part.byteLength;
+                }
+                return WebAssembly.instantiate(bytes.buffer, go.importObject);
+            }
+        }
+    } catch (e) {
+        console.warn("chunked wasm load failed, falling back:", e);
+    }
+    return WebAssembly.instantiateStreaming(fetch("worker.wasm" + search), go.importObject);
+}
+
 (async () => {
     const go = new self.Go();
     // Reuse this worker's own ?v= cache-buster (main.dart loads worker.js with
     // ?v=<build version>), so the wasm fetch follows the same version without
     // the build rewriting this file.
-    const asset = "worker.wasm" + self.location.search;
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(asset), go.importObject).catch((e) => {
+    const { instance } = await fetchWasm(go).catch((e) => {
         console.error(e);
         reportFatal("instantiateStreaming", e && e.message);
         postMessage(undefined);

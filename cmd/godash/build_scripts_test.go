@@ -156,6 +156,23 @@ func TestWebReleaseCompilerSwitch(t *testing.T) {
 	}
 }
 
+// TestWebBuildSplitsWasm guards the Cloudflare Pages 25 MiB file limit: every
+// release/debug worker build writes chunked parts and a manifest.
+func TestWebBuildSplitsWasm(t *testing.T) {
+	for name, s := range map[string]string{
+		"std":    wasmStdScript(),
+		"tinygo": wasmTinyGoScript(),
+		"full":   wasmFullScript(),
+	} {
+		if !strings.Contains(s, "web/worker.wasm.parts") {
+			t.Errorf("%s must write a worker.wasm.parts manifest:\n%s", name, s)
+		}
+		if !strings.Contains(s, "split -b 20971520") {
+			t.Errorf("%s must split the worker below the 25 MiB Pages limit:\n%s", name, s)
+		}
+	}
+}
+
 // TestSqliteOpfsDeletePatchString guards the Chromium OPFS quota workaround:
 // the patch must replace every SQLite proxy removeEntry() call, insert the
 // truncate-then-delete helper once, and be idempotent.
