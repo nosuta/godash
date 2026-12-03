@@ -288,6 +288,7 @@ func TestAndroidScriptsCopySharedLibrary(t *testing.T) {
 // every Flutter argument, so flags such as --web-port, --web-hostname and
 // --dart-define reach the underlying command.
 func TestWebScriptsForwardFlutterArgs(t *testing.T) {
+	t.Setenv("GODASH_WEB_NO_WASM", "")
 	args := []string{"--web-port", "9999", "--web-hostname=0.0.0.0", "--dart-define=A=1"}
 	forwarded := forwardArgs(args)
 	want := " '--web-port' '9999' '--web-hostname=0.0.0.0' '--dart-define=A=1'"
@@ -316,6 +317,18 @@ func TestWebScriptsForwardFlutterArgs(t *testing.T) {
 	}
 	if s := webBuildShell(forwarded); !strings.Contains(s, "--wasm --release") {
 		t.Errorf("web build must keep --wasm --release:\n%s", s)
+	}
+}
+
+// TestWebBuildNoWasmSwitch guards the renderer comparison build.
+func TestWebBuildNoWasmSwitch(t *testing.T) {
+	t.Setenv("GODASH_WEB_NO_WASM", "1")
+	s := webBuildShell("")
+	if strings.Contains(s, "--wasm") {
+		t.Errorf("GODASH_WEB_NO_WASM=1 must not pass --wasm:\n%s", s)
+	}
+	if !strings.Contains(s, "flutter build web") || !strings.Contains(s, "--release") {
+		t.Errorf("no-wasm build must still be a release Flutter build:\n%s", s)
 	}
 }
 

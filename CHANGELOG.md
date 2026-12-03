@@ -1,3 +1,9 @@
+## 2.9.3
+
+* `GODASH_WEB_NO_WASM=1 godash web build` builds Dart2JS + CanvasKit instead
+  of dart2wasm + Skwasm, for comparing the two Web renderers' memory use. The
+  default remains `--wasm --release`.
+
 ## 2.9.2
 
 * `worker.js` imports `wasm_exec.js` and `sqlite3.js` with the worker's own

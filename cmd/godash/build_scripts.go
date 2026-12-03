@@ -159,6 +159,18 @@ func webRunCommand(forwarded string) string {
 	return `flutter run` + forwarded + ` -d web-server ` + webDevCrossOriginHeaders
 }
 
+// flutterWebBuild is the Flutter build command for `godash web build`.
+// GODASH_WEB_NO_WASM=1 builds Dart2JS + CanvasKit instead of dart2wasm +
+// Skwasm, which is useful for comparing the two renderers' memory profiles.
+func flutterWebBuild(forwarded string) string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GODASH_WEB_NO_WASM"))) {
+	case "1", "true", "yes", "on":
+		return `flutter build web` + forwarded + ` --release`
+	default:
+		return `flutter build web` + forwarded + ` --wasm --release`
+	}
+}
+
 // webBuildShell is the target-specific shell for `godash web build` (run after
 // protobuf generation + wiring): ensure the sqlite web assets, build the
 // worker, generate licenses, then build the Flutter bundle. forwarded is the
@@ -168,7 +180,7 @@ func webBuildShell(forwarded string) string {
 	return ensureSqliteWebAssetsScript() + "\n" +
 		wasmReleaseScript() + "\n" +
 		applyGoLicensesScript() + "\n" +
-		`flutter build web` + forwarded + ` --wasm --release`
+		flutterWebBuild(forwarded)
 }
 
 // webRunShell is the target-specific shell for `godash web run` (run after
