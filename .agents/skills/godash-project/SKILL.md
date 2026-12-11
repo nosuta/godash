@@ -7,7 +7,7 @@ description: Use when creating, upgrading, or debugging a godash Flutter project
 
 A project does **not** need a local godash checkout:
 
-- `pubspec.yaml`: `godash: ^2.2.7` (pub.dev) + `native_internal: path: .godash/native_internal`.
+- `pubspec.yaml`: `godash: ^2.9.5` (pub.dev) + `native_internal: path: .godash/native_internal`.
 - `go/go.mod`: `require github.com/nosuta/godash/v2 vX.Y.Z` (no `replace`).
 - `.godash/native_internal` is the Flutter plugin shell, materialised by the CLI
   from the resolved Go module (gitignored build crate).

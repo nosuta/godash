@@ -1,4 +1,4 @@
-## Unreleased
+## 2.9.5
 
 * `godash web run --wasm` no longer adds godash's COOP/COEP `--web-header`
   flags: Flutter's dart2wasm dev server already sets them, and the duplicated

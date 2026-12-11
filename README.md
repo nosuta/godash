@@ -8,7 +8,7 @@ typed, code-generated clients, streaming, server push, reverse calls, a SQLite
 abstraction, and an opt-in zero-copy "hot path" for latency-critical calls.
 
 This package is published to pub.dev: projects depend on it as
-`godash: ^2.2.7` and on the Go module
+`godash: ^2.9.5` and on the Go module
 `github.com/nosuta/godash/v2`. No local source checkout is required.
 Local-development and fork workflows can still use a `path:` dependency.
 
@@ -111,7 +111,7 @@ godash doctor               # verify toolchain
 
 godash does **not** vendor its source into the project. Instead the project:
 
-- depends on `godash: ^2.2.7` from pub.dev, and on the `native_internal`
+- depends on `godash: ^2.9.5` from pub.dev, and on the `native_internal`
   Flutter plugin materialised at `.godash/native_internal`,
 - has `go.mod` requiring `github.com/nosuta/godash/v2` (no `replace`),
 - declares messages/services in `proto/*.proto`,
