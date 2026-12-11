@@ -19,6 +19,8 @@ func appendResponse(dst []byte, resp *pb.Response) ([]byte, error) {
 	} else {
 		dst = dst[:size]
 	}
-	n, err := resp.MarshalToVT(dst)
+	// MarshalToSizedBufferVT writes backwards from len(dst), so the buffer must
+	// already be exactly the size from SizeVT.
+	n, err := resp.MarshalToSizedBufferVT(dst)
 	return dst[:n], err
 }

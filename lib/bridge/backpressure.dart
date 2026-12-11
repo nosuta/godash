@@ -190,7 +190,7 @@ class _BackpressureTransformer<T> {
       drained++;
     }
     if (_policy.strategy == Backpressure.block) {
-      if (drained > 0) {
+      if (drained > 0 && _onDemand != null) {
         _creditDebt += drained;
         // Flush at the end of the current event-loop turn: all drains caused
         // by the same batch of source events become one credit grant, and a
