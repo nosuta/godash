@@ -31,6 +31,9 @@ coverage/
 # macOS
 .DS_Store
 
+# Local tool state (Engram project binding)
+.engram/
+
 # Generated artifacts (keep committed for now as per project policy)
 # lib/pb/*.pb.dart
 # go/pb/*.pb.go
