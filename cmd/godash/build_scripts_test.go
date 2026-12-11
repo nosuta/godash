@@ -170,6 +170,33 @@ func TestWebBuildSplitsWasm(t *testing.T) {
 		if !strings.Contains(s, "split -b 20971520") {
 			t.Errorf("%s must split the worker below the 25 MiB Pages limit:\n%s", name, s)
 		}
+		// A single part must keep the unsplit file so the loader can stream it.
+		if !strings.Contains(s, `if [ "$parts" -eq 1 ]; then`) {
+			t.Errorf("%s must special-case a single-part build:\n%s", name, s)
+		}
+		if !strings.Contains(s, `printf '1\n' > web/worker.wasm.parts`) {
+			t.Errorf("%s must still write a one-part manifest:\n%s", name, s)
+		}
+	}
+}
+
+// TestWorkerStreamsSinglePart guards the single-part fast path: the loader must
+// stream-compile the unsplit worker.wasm instead of fetching and concatenating
+// one part.
+func TestWorkerStreamsSinglePart(t *testing.T) {
+	b, err := os.ReadFile("assets/web/worker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"count === 1",
+		`instantiateStreaming(`,
+		`fetch("worker.wasm" + search)`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("worker.js must stream a single-part wasm (missing %q)", want)
+		}
 	}
 }
 

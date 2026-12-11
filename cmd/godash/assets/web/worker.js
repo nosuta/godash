@@ -128,6 +128,15 @@ async function fetchWasm(go) {
         if (manifest.ok) {
             const count = Number.parseInt((await manifest.text()).trim(), 10);
             if (Number.isInteger(count) && count > 0) {
+                if (count === 1) {
+                    // A single part fits below the Pages limit; the build kept
+                    // the unsplit worker.wasm, so compile it while downloading
+                    // instead of fetching and concatenating a copy.
+                    return WebAssembly.instantiateStreaming(
+                        fetch("worker.wasm" + search),
+                        go.importObject,
+                    );
+                }
                 const parts = await Promise.all(
                     Array.from({ length: count }, (_, i) =>
                         fetch("worker.wasm.part." + i + search).then((r) => {

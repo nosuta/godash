@@ -298,15 +298,23 @@ GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker
 
 // splitWasmScript splits the worker into chunks below Cloudflare Pages' 25 MiB
 // per-file limit. worker.js fetches worker.wasm.parts and concatenates the
-// numbered parts before instantiation. A single-part build still gets a
-// manifest, so the loader never probes for the unsplit file.
+// numbered parts before instantiation.
+//
+// A build that fits in one part keeps the unsplit web/worker.wasm instead, so
+// worker.js can serve it with instantiateStreaming (compile while downloading)
+// and still sees a manifest (no 404 probe for the unsplit file).
 func splitWasmScript() string {
 	return `
 rm -f web/worker.wasm.parts web/worker.wasm.part.*
 split -b 20971520 -d -a 1 web/worker.wasm web/worker.wasm.part.
 parts=$(ls web/worker.wasm.part.* | wc -l | tr -d ' ')
-printf '%s\n' "$parts" > web/worker.wasm.parts
-rm -f web/worker.wasm
+if [ "$parts" -eq 1 ]; then
+  rm -f web/worker.wasm.part.*
+  printf '1\n' > web/worker.wasm.parts
+else
+  printf '%s\n' "$parts" > web/worker.wasm.parts
+  rm -f web/worker.wasm
+fi
 `
 }
 

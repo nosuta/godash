@@ -251,6 +251,9 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
       calls skip the wait when the bridge is already ready.
 - [x] Benchmark: `--slots` for `--mode sab` so long-stream slot reuse is
       measurable (`--count 200 --slots 64`).
+- [x] Startup: a single-part worker build now keeps `worker.wasm` and
+      stream-compiles it (`instantiateStreaming`) instead of fetching one part
+      and concatenating it into a copy.
 - [x] Rejected: caching `Atomics` functions and lazily caching one
       `Uint8Array` per ring slot. The isolated ring write dropped from ~4.5 µs
       to ~2.0 µs, but end-to-end long SAB streams regressed (~1.16 ms →

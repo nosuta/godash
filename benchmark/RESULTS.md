@@ -283,10 +283,11 @@ Notes:
   ~2.0 µs, but a 200-frame SAB stream did **not** improve end-to-end (~1.16 ms
   pre vs ~1.25 ms post, 3 pairs): faster writes filled the ring sooner and
   increased the slower envelope fallbacks. It was reverted.
-- Related startup item (not changed here): `build_scripts.go` always splits the
-  worker wasm and removes the unsplit file, so even a single-part build goes
-  through `worker.wasm.parts` + `WebAssembly.instantiate` instead of streaming
-  compilation.
+- Startup: `build_scripts.go` used to split the worker wasm and remove the
+  unsplit file even when the build fit in one part, so the page fetched a part
+  and copied it into a new buffer before `WebAssembly.instantiate`. A
+  single-part build now keeps `web/worker.wasm` and `worker.js` stream-compiles
+  it with `instantiateStreaming`; multi-part builds are unchanged.
 
 Reproduce the long-stream slot-reuse case with the new harness flag:
 

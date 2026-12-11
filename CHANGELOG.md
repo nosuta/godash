@@ -1,5 +1,10 @@
 ## Unreleased
 
+* A worker build that fits in one 20 MiB part now keeps the unsplit
+  `web/worker.wasm`, and `worker.js` stream-compiles it
+  (`WebAssembly.instantiateStreaming`). Previously every build was split and
+  the loader fetched the single part and concatenated it into a new buffer
+  before instantiating. Builds above the Pages limit still split as before.
 * The web bridge's readiness wait is now a `Completer` instead of a 100 ms poll,
   and unary calls skip it entirely once the worker is ready. The first RPC
   issued during startup could previously wait up to 100 ms after the worker
