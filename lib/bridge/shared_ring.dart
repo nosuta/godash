@@ -25,7 +25,11 @@ abstract interface class SharedRingMemory {
   /// Reads the little-endian int32 frame length at [byteOffset].
   int readInt32(int byteOffset);
 
-  /// Copies [length] bytes starting at [byteOffset] into Dart memory.
+  /// Returns [length] bytes starting at [byteOffset].
+  ///
+  /// The result may be a view that aliases shared memory: it is only valid
+  /// until the frame's slot is released with [consume]. Copy it if it must
+  /// outlive that point.
   Uint8List readBytes(int byteOffset, int length);
 }
 
@@ -55,20 +59,37 @@ class SharedRingReader {
 
   int _readCursor = 0;
 
-  /// Drains all frames currently published, in order.
-  List<Uint8List> drain() {
+  /// Drains all frames currently published, delivering each frame to [onFrame]
+  /// before its slot is released back to the producer.
+  ///
+  /// This is the safe hot path: [onFrame] must consume (parse or copy) the
+  /// frame because the returned bytes may be a view over shared memory, and
+  /// [memory.consume] allows the worker to overwrite the slot immediately
+  /// afterwards. Parsing a protobuf response inside [onFrame] is safe because
+  /// the generated parser copies byte fields into Dart-owned memory.
+  void drainEach(void Function(Uint8List frame) onFrame) {
     final pending = memory.loadUsed();
-    if (pending <= 0) {
-      return const [];
-    }
-    final frames = <Uint8List>[];
     for (var i = 0; i < pending; i++) {
       final base = payloadBase + _readCursor * slotBytes;
       final length = memory.readInt32(base);
-      frames.add(memory.readBytes(base + kSharedRingFrameHeader, length));
-      _readCursor = (_readCursor + 1) % slots;
-      memory.consume();
+      try {
+        onFrame(memory.readBytes(base + kSharedRingFrameHeader, length));
+      } finally {
+        _readCursor = (_readCursor + 1) % slots;
+        memory.consume();
+      }
     }
+  }
+
+  /// Drains all frames currently published, in order.
+  ///
+  /// Each frame is copied out of the ring, so the results stay valid after the
+  /// slots are released. Prefer [drainEach] on the hot path: it avoids the copy
+  /// and the result list by delivering each frame while its slot is still owned
+  /// by the consumer.
+  List<Uint8List> drain() {
+    final frames = <Uint8List>[];
+    drainEach((frame) => frames.add(Uint8List.fromList(frame)));
     return frames;
   }
 }

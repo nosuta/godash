@@ -1,3 +1,12 @@
+## Unreleased
+
+* The opt-in SharedArrayBuffer stream reader now parses each frame before
+  releasing its ring slot (`SharedRingReader.drainEach`). `readBytes` returns a
+  view over shared memory on both web compilers, so the previous `drain()` could
+  let the worker overwrite a frame between `consume()` and
+  `Response.fromBuffer` under load. `drain()` still exists and now copies the
+  frames it returns.
+
 ## 2.9.4
 
 * `fetch.FetchLimit` bounds a GET while reading: the native path checks

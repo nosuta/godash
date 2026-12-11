@@ -88,5 +88,8 @@ class _JsSharedRingMemory implements SharedRingMemory {
 
   @override
   Uint8List readBytes(int byteOffset, int length) =>
+      // On dart2js this is a cast and on dart2wasm a wrapper: both alias the
+      // SharedArrayBuffer instead of copying, so the reader must deliver the
+      // frame before consuming its slot.
       (_Uint8View(_buffer, byteOffset, length) as JSUint8Array).toDart;
 }

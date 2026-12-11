@@ -12,17 +12,26 @@ import 'package:godash/bridge/shared_ring.dart';
 
 /// Writes frames into a byte buffer using the same layout as the Go worker.
 class FakeRingMemory implements SharedRingMemory {
-  FakeRingMemory({required this.slots, required this.slotBytes})
-      : bytes = Uint8List(kSharedRingControlBytes + slots * slotBytes),
+  FakeRingMemory({
+    required this.slots,
+    required this.slotBytes,
+    this.reuseOnConsume = false,
+  })  : bytes = Uint8List(kSharedRingControlBytes + slots * slotBytes),
         _data = ByteData(kSharedRingControlBytes + slots * slotBytes);
 
   final int slots;
   final int slotBytes;
+
+  /// When true, overwrite the just-consumed slot with a different frame, the
+  /// way the real single-producer worker may reuse a freed slot immediately.
+  final bool reuseOnConsume;
+
   final Uint8List bytes;
   final ByteData _data;
 
   int used = 0;
   int cursor = 0;
+  int _consumed = 0;
 
   /// Publishes [frame] as the producer would, assuming the ring has room.
   void publish(List<int> frame) {
@@ -43,6 +52,12 @@ class FakeRingMemory implements SharedRingMemory {
   @override
   void consume() {
     expect(used, greaterThan(0));
+    if (reuseOnConsume) {
+      final base = kSharedRingControlBytes + (_consumed % slots) * slotBytes;
+      _data.setInt32(base, 1, Endian.little);
+      bytes[base + kSharedRingFrameHeader] = 0xEE;
+      _consumed++;
+    }
     used--;
   }
 
@@ -117,5 +132,38 @@ void main() {
     expect(reader.drain(), [
       [3],
     ]);
+  });
+
+  test('drainEach delivers the frame before its slot is reused', () {
+    final memory = FakeRingMemory(
+      slots: 2,
+      slotBytes: 16,
+      reuseOnConsume: true,
+    );
+    memory.publish([7]);
+    final reader = SharedRingReader(memory: memory, slots: 2, slotBytes: 16);
+
+    final got = <int>[];
+    reader.drainEach((frame) => got.add(frame[0]));
+
+    expect(got, [7], reason: 'the frame is parsed before consume()');
+    expect(memory.used, 0);
+  });
+
+  test('drain copies frames out of shared memory', () {
+    final memory = FakeRingMemory(
+      slots: 2,
+      slotBytes: 16,
+      reuseOnConsume: true,
+    );
+    memory.publish([9]);
+    final reader = SharedRingReader(memory: memory, slots: 2, slotBytes: 16);
+
+    final frames = reader.drain();
+
+    expect(frames, [
+      [9],
+    ], reason: 'returned frames must not alias a slot the producer can reuse');
+    expect(memory.used, 0);
   });
 }

@@ -511,9 +511,10 @@ class Bridge extends ChangeNotifier {
       // (RPC_TODO R5, WEB_WASM_NOTES.md §10).
       if (message.data.typeofEquals('number')) {
         if (ring != null) {
-          for (final frame in ring.drain()) {
-            handle(Response.fromBuffer(frame));
-          }
+          // drainEach parses each frame before releasing its slot: the frame
+          // is a view over the SharedArrayBuffer, so it must not outlive
+          // memory.consume (the worker can reuse the slot immediately).
+          ring.drainEach((frame) => handle(Response.fromBuffer(frame)));
         }
         return;
       }
