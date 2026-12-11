@@ -213,6 +213,13 @@ preamble (`void* message; int size;`).
   writes the header in front of its reused marshal buffer (`rpc/frame.go`,
   `lib/bridge/response_frame.dart`, `web/frame.go` must agree); `rpc.Call`
   (native) does not frame.
+- dart2js (the DDC `godash web run` server) has no `ByteData.getInt64`/
+  `setInt64` ("Int64 accessor not supported by dart2js"). Decode/encode the
+  port header and the flow-credit port as two little-endian 32-bit halves;
+  request ports stay below 2^53. dart2wasm supports 64-bit accessors, so only
+  the DDC path catches this. Run
+  `flutter test --platform chrome test/bridge/response_frame_test.dart` when
+  touching the framing.
 - A bare number is a shared-ring signal carrying the request port; Dart drains
   only that stream's ring. An envelope fallback for the same stream is the
   framed binary message, sent in order on the same channel.

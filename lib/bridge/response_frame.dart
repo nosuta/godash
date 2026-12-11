@@ -26,11 +26,14 @@ const int kResponseHeaderBytes = 8;
       'shorter than the $kResponseHeaderBytes-byte response header',
     );
   }
-  final port = ByteData.sublistView(
-    frame,
-    0,
-    kResponseHeaderBytes,
-  ).getInt64(0, Endian.little);
+  final header = ByteData.sublistView(frame, 0, kResponseHeaderBytes);
+  // dart2js has no 64-bit ByteData accessor ("Int64 accessor not supported by
+  // dart2js"), so reassemble the little-endian int64 port from its two 32-bit
+  // halves. Request ports are small and stay well inside the 2^53 safe-integer
+  // range of a JS number.
+  final lo = header.getUint32(0, Endian.little);
+  final hi = header.getUint32(4, Endian.little);
+  final port = hi * 0x100000000 + lo;
   final payload = Uint8List.sublistView(frame, kResponseHeaderBytes);
   return (port, Response.fromBuffer(payload));
 }

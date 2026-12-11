@@ -10,11 +10,10 @@ import 'package:godash/pb/core.pb.dart';
 Uint8List frame(int port, Response response) {
   final body = response.writeToBuffer();
   final out = Uint8List(kResponseHeaderBytes + body.length);
-  ByteData.sublistView(
-    out,
-    0,
-    kResponseHeaderBytes,
-  ).setInt64(0, port, Endian.little);
+  final view = ByteData.sublistView(out, 0, kResponseHeaderBytes);
+  // Mirror the worker's int64 header without setInt64, which dart2js lacks.
+  view.setUint32(0, port & 0xFFFFFFFF, Endian.little);
+  view.setUint32(4, port ~/ 0x100000000, Endian.little);
   out.setRange(kResponseHeaderBytes, out.length, body);
   return out;
 }

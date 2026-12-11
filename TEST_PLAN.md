@@ -55,7 +55,7 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 | Web worker bootstrap | `cmd/godash/assets/assets_test.go` | host-file stamps, lazy `sqlite3.js` loader (no eager import) | good |
 | Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback, framed frames, port-carrying signals | good (needs harness) |
 | Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains, `drainEach` parse-before-consume, `drain` copies | good |
-| Dart response framing | `test/bridge/response_frame_test.dart` | port + Response decode, port 0, short-frame rejection | good |
+| Dart response framing | `test/bridge/response_frame_test.dart` | port + Response decode, port 0, short-frame rejection; also run with `--platform chrome` (DDC has no `getInt64`) | good |
 | Dart SAB web interop | `test/web/shared_ring_web_smoke.dart` | real `SharedArrayBuffer` via `_JsSharedRingMemory` (compiled JS + Node in CI) | good (Node; browser isolation not available to the test runner) |
 | Dart byte helpers | `test/bridge/native_bytes_test.dart` | request container, zero-copy response view, free hook, RPC/error/push/string parse | good |
 | Dart backpressure | `test/bridge/backpressure_test.dart` | all strategies + cancellation, coalesced credits, drop-on-close | good |

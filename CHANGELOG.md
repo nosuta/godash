@@ -1,5 +1,10 @@
 ## Unreleased
 
+* The web bridge decodes the framed response port with two 32-bit reads instead
+  of `ByteData.getInt64`, which dart2js (the DDC `godash web run` server) does
+  not support ("Int64 accessor not supported by dart2js"). Flow-credit grants
+  likewise write the port as two little-endian 32-bit halves. dart2wasm
+  release builds were unaffected.
 * `worker.js` now lazy-loads `sqlite3.js` on the first database open instead of
   importing it at worker startup. Apps that never open a database skip parsing
   the ~420 KB script (and the `sqlite3.wasm` fetch); a load failure is returned

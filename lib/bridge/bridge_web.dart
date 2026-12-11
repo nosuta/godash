@@ -655,7 +655,11 @@ class Bridge extends ChangeNotifier {
     }
     final payload = Uint8List(12);
     final view = ByteData.sublistView(payload);
-    view.setInt64(0, port.toInt(), Endian.little);
+    // dart2js has no setInt64; the wire layout is a little-endian int64 port
+    // followed by an int32 credit count, so write the two 32-bit halves.
+    final portValue = port.toInt();
+    view.setUint32(0, portValue & 0xFFFFFFFF, Endian.little);
+    view.setUint32(4, portValue ~/ 0x100000000, Endian.little);
     view.setInt32(8, credits, Endian.little);
     try {
       await rpcUnsafe(
