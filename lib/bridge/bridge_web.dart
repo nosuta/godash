@@ -169,6 +169,11 @@ class Bridge extends ChangeNotifier {
   Object? _lastError;
   StackTrace? _lastErrorStack;
 
+  /// Completes when the worker becomes ready (or fatal). Waiters polled every
+  /// 100 ms before, which delayed the first RPC issued during startup by up to
+  /// 100 ms. Fatal also completes it so waiters wake up and observe [_fatal].
+  final Completer<void> _readySignal = Completer<void>();
+
   /// In-flight unary completers and streaming controllers, failed when the
   /// worker dies so a dead worker cannot leave callers awaiting forever.
   final Set<Completer<Response>> _pendingUnary = {};
@@ -196,6 +201,11 @@ class Bridge extends ChangeNotifier {
     _fatal = true;
     _fatalReason = reason;
     _log.shout('worker fatal: $reason');
+    if (!_readySignal.isCompleted) {
+      // Complete normally: waiters check _fatal after waking. Completing with
+      // an error here would be unhandled when nobody is waiting.
+      _readySignal.complete();
+    }
     final pending = List<Completer<Response>>.of(_pendingUnary);
     _pendingUnary.clear();
     for (final comp in pending) {
@@ -334,6 +344,9 @@ class Bridge extends ChangeNotifier {
               if (resp.hasDone()) {
                 _log.info('worker is ready');
                 _ready = true;
+                if (!_readySignal.isCompleted) {
+                  _readySignal.complete();
+                }
                 notifyListeners();
                 return;
               }
@@ -355,26 +368,25 @@ class Bridge extends ChangeNotifier {
     _markFatal('unknown fatal situation');
   }
 
-  Future<void> _waitReady() async {
-    const int waitMilliseconds = 100;
-    const int waitCount = 100;
-    int count = 0;
-    await Future.doWhile(() async {
-      if (_fatal) {
-        throw StateError('worker fatal: ${_fatalReason ?? 'unknown'}');
-      }
-      if (ready) {
-        return false;
-      }
-      if (count > waitCount) {
-        throw Exception(
-          'worker timeout: ${waitCount * waitMilliseconds * 0.001}s',
-        );
-      }
-      await Future.delayed(Duration(milliseconds: waitMilliseconds));
-      count++;
-      return true;
-    });
+  Future<void> _waitReady() {
+    if (_ready) {
+      return Future<void>.value();
+    }
+    if (_fatal) {
+      return Future<void>.error(
+        StateError('worker fatal: ${_fatalReason ?? 'unknown'}'),
+      );
+    }
+    return _readySignal.future
+        .timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => throw Exception('worker timeout: 10.0s'),
+        )
+        .then((_) {
+          if (_fatal) {
+            throw StateError('worker fatal: ${_fatalReason ?? 'unknown'}');
+          }
+        });
   }
 
   Future<Response> rpcUnsafe(Request req) async {
@@ -418,10 +430,12 @@ class Bridge extends ChangeNotifier {
     return comp.future;
   }
 
-  Future<Response> rpc(Request req) async {
-    await _waitReady();
-
-    return await rpcUnsafe(req);
+  Future<Response> rpc(Request req) {
+    if (_ready) {
+      // Hot path: no extra future/microtask when the worker is already up.
+      return rpcUnsafe(req);
+    }
+    return _waitReady().then((_) => rpcUnsafe(req));
   }
 
   /// Unary RPC entry point used by [Transport.unary]. The synchronous FFI fast
@@ -441,7 +455,9 @@ class Bridge extends ChangeNotifier {
   /// Sends a ReverseResponse back to Go for a Go->Dart->Go ReverseService call.
   /// [reversePort] must match [Push.reversePort] from the incoming push.
   Future<void> sendReverseResponse(Int64 reversePort, List<int> payload) async {
-    await _waitReady();
+    if (!_ready) {
+      await _waitReady();
+    }
     final req = Request(
       reverseResponse: ReverseResponse(
         reversePort: reversePort,
@@ -458,7 +474,9 @@ class Bridge extends ChangeNotifier {
     Request req, {
     BackpressurePolicy? backpressure,
   }) async {
-    await _waitReady();
+    if (!_ready) {
+      await _waitReady();
+    }
 
     final controller = StreamController<Response>();
     _pendingStreams.add(controller);

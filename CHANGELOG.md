@@ -1,5 +1,9 @@
 ## Unreleased
 
+* The web bridge's readiness wait is now a `Completer` instead of a 100 ms poll,
+  and unary calls skip it entirely once the worker is ready. The first RPC
+  issued during startup could previously wait up to 100 ms after the worker
+  became ready.
 * The web worker's response path now uses `rpc.CallSink`: every request marshals
   into one reused buffer and hands it straight to the ring/envelope sink,
   instead of allocating a fresh `[]byte` per frame. On wasm the per-frame
