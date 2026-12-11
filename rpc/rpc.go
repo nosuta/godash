@@ -180,12 +180,15 @@ func (r *rpc) Call(ctx context.Context, req *pb.Request) chan []byte {
 	}
 
 	go func() {
-		_ = r.dispatch(ctx, req, func(b []byte) error {
-			// Call hands ownership of each response to the caller, while
-			// dispatch reuses one scratch buffer, so copy it out first.
-			out := make([]byte, len(b))
-			copy(out, b)
-			ch <- out
+		_ = r.dispatch(ctx, req, func(resp *pb.Response) error {
+			b, err := resp.MarshalVT()
+			if err != nil {
+				// Skip a response that cannot be encoded instead of ending the
+				// whole stream, matching the pre-CallSink behaviour.
+				slog.Error("failed to marshal RPC response", "error", err.Error())
+				return nil
+			}
+			ch <- b
 			return nil
 		})
 		close(ch)
@@ -208,10 +211,21 @@ func (r *rpc) CallSink(ctx context.Context, req *pb.Request, sink func([]byte) e
 		return ctx.Err()
 	default:
 	}
-	return r.dispatch(ctx, req, sink)
+	var scratch []byte
+	return r.dispatch(ctx, req, func(resp *pb.Response) error {
+		var err error
+		scratch, err = appendResponse(scratch[:0], resp)
+		if err != nil {
+			// Skip an unencodable response; the next one can still reuse the
+			// scratch buffer.
+			slog.Error("failed to marshal RPC response", "error", err.Error())
+			return nil
+		}
+		return sink(scratch)
+	})
 }
 
-func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func([]byte) error) error {
+func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Response) error) error {
 	// Streams are long-lived by design: drop the caller's unary deadline so
 	// the 10s timeout used by the async envelope cannot kill a subscription
 	// mid-stream. Cancellation still works through Cancel/ctx.
@@ -250,9 +264,7 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func([]byte) e
 	slog.Debug("RPC handle request", "port", req.Port)
 
 	sendErr := func(err error, code int32) {
-		if e := marshalError(err, code); e != nil {
-			_ = emit(e)
-		}
+		_ = emit(errorResponse(err, code))
 	}
 
 	switch v := req.Requests.(type) {
@@ -306,18 +318,10 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func([]byte) e
 			handleRPC(rpcCtx, v.RpcRequest, rpcCh)
 			close(rpcCh)
 		}()
-		var (
-			scratch []byte
-			emitErr error
-		)
+		var emitErr error
 		for resp := range rpcCh {
-			var err error
-			scratch, err = appendResponse(scratch[:0], resp)
-			if err != nil {
-				slog.Error("failed to marshal RPC response", "error", err.Error())
-				continue
-			}
-			if err := emit(scratch); err != nil {
+			if err := emit(resp); err != nil {
+				slog.Error("failed to emit RPC response", "port", req.Port, "error", err.Error())
 				emitErr = err
 				// The handler may still be producing; drain it so it cannot
 				// block forever now that dispatch is returning.
@@ -359,19 +363,14 @@ func requestMeta(req *pb.Request) (kind, path string) {
 	}
 }
 
-func sendError(ch chan<- []byte, err error, code int32) {
-	slog.Error("sending error", "message", err)
-	ch <- marshalError(err, code)
-}
-
-// marshalError encodes an error response. Error responses are not on the hot
-// path, so they allocate normally.
-func marshalError(err error, code int32) []byte {
+// errorResponse builds an error response message. Error responses are not on
+// the hot path, so the caller may allocate normally.
+func errorResponse(err error, code int32) *pb.Response {
 	message := ""
 	if err != nil {
 		message = err.Error()
 	}
-	resp := &pb.Response{
+	return &pb.Response{
 		Responses: &pb.Response_Error{
 			Error: &pb.Error{
 				Code:    code,
@@ -379,11 +378,6 @@ func marshalError(err error, code int32) []byte {
 			},
 		},
 	}
-	e, er := resp.MarshalVT()
-	if er != nil {
-		panic(er)
-	}
-	return e
 }
 
 // ReverseCall sends a Push to Dart with a reverse_port set, then blocks until
