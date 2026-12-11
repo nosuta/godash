@@ -229,6 +229,38 @@ cross-origin isolation headers. Opt-in only.
       verified with a `-panic=trap -opt=2` benchmark worker (ring used, zero
       fallbacks, ~12% faster streams than the envelope).
 
+### P7 — Web worker response hot path (follow-up)
+
+Follow-up from a main-thread/worker IO investigation (measured deltas in
+`benchmark/RESULTS.md` "P7").
+
+- [x] SAB reader: `SharedRingReader.readBytes` is a view over the
+      `SharedArrayBuffer` on both web compilers, but `drain()` released every
+      slot before the caller parsed the frames. Add `drainEach()`, which parses
+      a frame before consuming its slot; `drain()` now copies.
+- [x] `Backpressure.block` credit coalescing: it sent one unary control RPC
+      (including a new `MessageChannel` on web) per drained item. Grant once per
+      event-loop turn instead, dropping a pending grant when the stream ends.
+- [x] `rpc.CallSink`: marshal each response into one reused buffer (on wasm the
+      per-response `MarshalVT` allocation caused the dominant GC cost) and hand
+      it to a synchronous sink; the web worker uses it. `Call` keeps its
+      per-response ownership contract by copying.
+- [x] Buffer the handler-to-relay channel by 8 so marshaling overlaps the
+      handler's next frame.
+- [x] `Bridge._waitReady` uses a `Completer` instead of a 100 ms poll, and unary
+      calls skip the wait when the bridge is already ready.
+- [x] Benchmark: `--slots` for `--mode sab` so long-stream slot reuse is
+      measurable (`--count 200 --slots 64`).
+- [x] Rejected: caching `Atomics` functions and lazily caching one
+      `Uint8Array` per ring slot. The isolated ring write dropped from ~4.5 µs
+      to ~2.0 µs, but end-to-end long SAB streams regressed (~1.16 ms →
+      ~1.25 ms) because the faster producer triggered more full-ring envelope
+      fallbacks. Reverted.
+- [ ] Deferred: route responses over the worker's global channel (add a `port`
+      field to `Response`) and drop the per-call `MessageChannel`; a JS echo
+      measured ~10 µs saved per unary round trip. A persistent unary ring is
+      the natural follow-up.
+
 ## Target ownership & allocator rules (after P1/P4)
 
 1. Request buffer: allocated by Dart, freed by Dart immediately after the
@@ -262,3 +294,4 @@ cross-origin isolation headers. Opt-in only.
 | P4 Request ownership transfer | done (zero-copy request parse; no `C.GoBytes`) |
 | P5 Stream backpressure | done (pure-Dart strategies + `rpc.FlowGate` credit signal) |
 | P6 SharedArrayBuffer (opt-in) | done (per-stream ring + fallback; ~14–18% faster web streams) |
+| P7 Web worker response hot path | done (CallSink/reused marshal buffer, buffered relay, readiness completer, SAB reader fix, credit coalescing; global response channel deferred) |

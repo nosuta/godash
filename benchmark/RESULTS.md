@@ -237,6 +237,63 @@ ring: zero fallbacks and ~12% faster 4-frame streams than the envelope in the
 same session (p50 3.24 ms stream → 2.83 ms sab). Absolute TinyGo numbers are not
 comparable to the Go-wasm table above; only the relative delta is meaningful.
 
+## P7 — Web worker response hot path (follow-up)
+
+Re-measured after the P7 changes (2026-12-11): the web worker now marshals each
+response into one reused buffer and hands it to the sink through
+`rpc.CallSink` (no per-frame `[]byte` allocation, one fewer channel/goroutine),
+the handler-to-relay channel is buffered by 8, `Backpressure.block` coalesces
+its credit grants per event-loop turn, and `SharedRingReader` parses frames
+before releasing their slot. Same machine/session A/B against the pre-P7
+worker (commit `10defa4`), standard Go wasm, headless Chrome, n=800 after 80
+warmup, 64 B payload, 4 frames per stream. Three alternating pairs; medians:
+
+| mode | pre-P7 p50 / mean | P7 p50 / mean | delta (p50 / mean) |
+|---|---|---|---|
+| unary (envelope) | 125 / 142.5 µs | 120 / 140.9 µs | ~flat |
+| stream (envelope) | 185 / 202.1 µs | 165 / 176.6 µs | −10.8% / −12.6% |
+| stream (SAB) | 150 / 175.0 µs | 120 / 143.8 µs | −20.0% / −17.8% |
+
+Notes:
+
+- The stream wins come from removing the per-frame marshal allocation and the
+  relay hop. The isolated Go-wasm measurement is much larger for big frames:
+  `Response.MarshalVT` took ~2.5 µs for 64 B and ~30 µs for 4 KiB under GC,
+  while `MarshalToVT` into a reused buffer took ~0.13 µs and ~0.2 µs
+  respectively (with GC off, `MarshalVT` is ~0.2 µs / ~1.5 µs, i.e. the
+  allocation churn itself caused the difference). A 4 KiB × 8 frame stream
+  measured mean ~242 µs before buffer reuse and ~155 µs after in the
+  investigation harness.
+- Unary is dominated by the worker round trip and per-call `MessageChannel`;
+  buffer reuse does not move it. A JS-only echo measured a fresh
+  `MessageChannel` + port transfer + one hop at p50 ~25–30 µs versus ~20 µs
+  when the response came back over the worker's global channel with an id
+  (~10 µs saved). Routing unary responses through the global channel (adding a
+  `port` field to `Response`) is deferred, not done here.
+- `Backpressure.block` previously sent one full unary credit RPC per drained
+  item (a new `MessageChannel` on web). Credits are now coalesced into one
+  grant per event-loop turn; unit tests cover the coalescing and the
+  drop-on-close case.
+- The SAB reader fix is a correctness change, not a speed change: `readBytes`
+  returns a view over shared memory on both web compilers, so the old `drain()`
+  could let the producer overwrite a frame between `consume()` and the parse.
+  `drainEach` parses before releasing the slot; `drain()` now copies.
+- Rejected micro-optimization: caching `Atomics.load/add` and lazily caching a
+  `Uint8Array` per ring slot reduced an isolated ring write from ~4.5 µs to
+  ~2.0 µs, but a 200-frame SAB stream did **not** improve end-to-end (~1.16 ms
+  pre vs ~1.25 ms post, 3 pairs): faster writes filled the ring sooner and
+  increased the slower envelope fallbacks. It was reverted.
+- Related startup item (not changed here): `build_scripts.go` always splits the
+  worker wasm and removes the unsplit file, so even a single-part build goes
+  through `worker.wasm.parts` + `WebAssembly.instantiate` instead of streaming
+  compilation.
+
+Reproduce the long-stream slot-reuse case with the new harness flag:
+
+```sh
+go run ./benchmark/web/driver --dir benchmark/web --n 300 --mode sab --count 200 --slots 64
+```
+
 ## Notes
 
 - The measured path includes protobuf `Request.writeToBuffer()` /

@@ -21,6 +21,10 @@ const WARMUP = Number(params.get('warmup') ?? 200);
 const PAYLOAD_SIZE = Number(params.get('payload') ?? 64);
 const MODE = params.get('mode') ?? 'unary';
 const COUNT = Number(params.get('count') ?? 4);
+// Ring slots for --mode sab. Default: one slot per frame (no slot reuse).
+// Pass --slots <n> with a larger --count to exercise slot reuse on long
+// streams.
+const SLOTS = Number(params.get('slots') ?? (COUNT + 1));
 const ECHO_PATH = '/bench.EchoService/Echo';
 const GATED_STREAM_PATH = '/bench.EchoService/GatedStream';
 
@@ -214,7 +218,7 @@ async function main() {
       case 'stream':
         return streamOnce(worker, encodeRpcRequest(nextPort++, GATED_STREAM_PATH, streamPayload), COUNT);
       case 'sab':
-        return streamOnceSab(worker, encodeRpcRequest(nextPort++, GATED_STREAM_PATH, streamPayload), COUNT, COUNT + 1, 64);
+        return streamOnceSab(worker, encodeRpcRequest(nextPort++, GATED_STREAM_PATH, streamPayload), COUNT, SLOTS, 64);
       default:
         return rpcOnce(worker, encodeEchoRequest(nextPort++, payload));
     }
