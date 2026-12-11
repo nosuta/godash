@@ -43,7 +43,7 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 
 | area | test file | what it covers | status |
 |---|---|---|---|
-| RPC dispatch | `rpc/rpc_test.go` | unary, stream ordering, Init, cancel (port-keyed + pre-cancelled), reverse calls, push, registry | good |
+| RPC dispatch | `rpc/rpc_test.go` | unary, stream ordering, Init, cancel (port-keyed + pre-cancelled), reverse calls, push, registry, `CallSink` framing/order/error | good |
 | Flow control | `rpc/flow_test.go` | gate credits, block/cancel/closed, reserved-path interception, pending credits | good |
 | FFI byte helpers | `dart_api/bridge_test.go` | `BytesToPointerAddress` round-trip, uniqueness, large payload, `PointerAddr` | partial (C-free only) |
 | Hot layout | `internal/hotlayout/hotlayout_test.go` | alignment, ordering, empty, floats, rejection of string/bytes/repeated | good |
@@ -51,12 +51,13 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 | SQLite (native) | `sqlite/sqlite_test.go` | open + basic query | partial |
 | SQLite driver pin | `sqlite/sqlite_dep_test.go` | `go-wasmsqlite >= v0.5.0` (no `recover()`-based error handling that traps the TinyGo `-panic=trap` worker) | good |
 | SQLite (web error contract) | `sqlite/webtest/sqlite_js_test.go` | failed statement returns an error (missing table, UNIQUE, stray ROLLBACK) and the connection survives; browser harness | good (needs harness) |
-| Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, webPusher | good (needs harness) |
-| Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback | good (needs harness) |
-| Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains | good |
+| Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, framed global responses (port header), webPusher | good (needs harness) |
+| Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback, framed frames, port-carrying signals | good (needs harness) |
+| Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains, `drainEach` parse-before-consume, `drain` copies | good |
+| Dart response framing | `test/bridge/response_frame_test.dart` | port + Response decode, port 0, short-frame rejection | good |
 | Dart SAB web interop | `test/web/shared_ring_web_smoke.dart` | real `SharedArrayBuffer` via `_JsSharedRingMemory` (compiled JS + Node in CI) | good (Node; browser isolation not available to the test runner) |
 | Dart byte helpers | `test/bridge/native_bytes_test.dart` | request container, zero-copy response view, free hook, RPC/error/push/string parse | good |
-| Dart backpressure | `test/bridge/backpressure_test.dart` | all strategies + cancellation | good |
+| Dart backpressure | `test/bridge/backpressure_test.dart` | all strategies + cancellation, coalesced credits, drop-on-close | good |
 | Bridge config | `test/bridge_test.dart` | configure-before-use | minimal |
 | Flutter plugin stubs | `packages/native_internal/test/*` | default `getPlatformVersion` stubs | not meaningful |
 
@@ -92,7 +93,7 @@ and the Dart shared-memory Node smoke.
 | D4 | P0 | Allocator-contract leak check under cancel/timeout (repeated calls, assert stable memory / no double-free) | P1/P4 rely on timing, not a test |
 | D5 | P1 | `native_library`: missing/renamed symbol surfaces a clear error; hot symbols resolve dynamically | |
 | D6 | P1 | `transport`: unary error mapping, stream decode, envelope fallback when `supportsHotPath == false` | can use a fake `Bridge` once an interface seam exists |
-| D7 | P1 | `bridge_web`: browser integration for rpc/rpcStream/push/hot fallback | Chrome via `integration_test` harness |
+| D7 | P1 | `bridge_web`: browser integration for rpc/rpcStream/push/hot fallback and the framed global response routing (port dispatch, trailing Done, ring signals) | Chrome via `integration_test` harness; the Go protocol is covered by `web/*_test.go` and the benchmark, but the Dart bridge runtime is not |
 | D8 | P2 | `backpressure`: high-throughput stress and concurrent pause/resume | |
 
 ### 3.3 Code generation (`cmd/protoc-gen-*`, `cmd/gen_*`)
