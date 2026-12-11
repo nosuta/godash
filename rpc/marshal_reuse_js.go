@@ -2,25 +2,29 @@
 
 package rpc
 
-import "github.com/nosuta/godash/v2/pb"
+import (
+	"encoding/binary"
 
-// appendResponse appends the encoded response to dst, reusing dst's capacity
-// when it is large enough.
+	"github.com/nosuta/godash/v2/pb"
+)
+
+// appendResponse writes a framed response into dst and returns it.
 //
-// The wasm (web) worker uses the protoc-gen-go-lite API: MarshalVT allocates a
-// fresh slice per response, and on wasm that allocation churn turns into GC
-// cycles that cost more than the serialization itself. SizeVT + MarshalToVT
-// into a per-request scratch buffer avoids it. The caller must only reuse dst
-// after the sink has consumed the bytes (copied them out).
-func appendResponse(dst []byte, resp *pb.Response) ([]byte, error) {
+// Layout: ResponseHeaderBytes of little-endian port, then the encoded
+// Response. Reusing dst avoids the per-response allocation and the GC pressure
+// it causes on wasm. The caller must only reuse dst after the sink has consumed
+// the bytes (copied them out).
+func appendResponse(dst []byte, port int64, resp *pb.Response) ([]byte, error) {
 	size := resp.SizeVT()
-	if cap(dst) < size {
-		dst = make([]byte, size)
+	total := ResponseHeaderBytes + size
+	if cap(dst) < total {
+		dst = make([]byte, total)
 	} else {
-		dst = dst[:size]
+		dst = dst[:total]
 	}
-	// MarshalToSizedBufferVT writes backwards from len(dst), so the buffer must
-	// already be exactly the size from SizeVT.
-	n, err := resp.MarshalToSizedBufferVT(dst)
-	return dst[:n], err
+	binary.LittleEndian.PutUint64(dst[:ResponseHeaderBytes], uint64(port))
+	// MarshalToSizedBufferVT writes backwards from len(dst), so the response
+	// region must already be exactly the size from SizeVT.
+	n, err := resp.MarshalToSizedBufferVT(dst[ResponseHeaderBytes:])
+	return dst[:ResponseHeaderBytes+n], err
 }

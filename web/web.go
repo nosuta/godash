@@ -24,7 +24,8 @@ func RunWebWorker() {
 	}()
 	rpc.RPC().SetPusher(webPusher)
 	js.Global().Set("onmessage", js.FuncOf(onMessage))
-	postDone(js.Global())
+	// Port 0 marks the startup handshake; the bridge answers with Init.
+	postDone(0)
 	select {}
 }
 
@@ -38,7 +39,8 @@ func webPusher(push *pb.Push, port int64) error {
 	if err != nil {
 		return err
 	}
-	postMessage(js.Global(), b)
+	// Pushes are not tied to a request port.
+	postMessage(frameResponse(0, b))
 	return nil
 }
 
@@ -57,24 +59,25 @@ func onMessage(global js.Value, args []js.Value) any {
 	}
 
 	data := me.Get("data")
-	messagePort := data.Index(0)
-	b := data.Index(1)
+	b := data.Index(0)
 	message := make([]byte, b.Length())
 	js.CopyBytesToGo(message, b)
-	sink := newResponseSink(data, messagePort)
+	sink := newResponseSink(data)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
 		defer cancel()
 		req := pb.Request{}
 		if err := req.UnmarshalVT(message); err != nil {
-			postError(messagePort, err)
+			// Port 0 tells the bridge this is a global/fatal error.
+			postError(0, err)
 			return
 		}
+		sink.setPort(req.Port)
 		// CallSink reuses one marshal buffer across the responses of this
-		// request. sink.send copies the bytes (ring write or transferable
-		// envelope) before returning, so the buffer is safe to overwrite on the
-		// next frame.
+		// request and frames each one with the request port. sink.send copies
+		// the bytes (ring write or transferable envelope) before returning, so
+		// the buffer is safe to overwrite on the next frame.
 		if err := rpc.RPC().CallSink(ctx, &req, func(b []byte) error {
 			sink.send(b)
 			return nil
@@ -86,20 +89,17 @@ func onMessage(global js.Value, args []js.Value) any {
 	return nil
 }
 
-func postMessage(port js.Value, message []byte) {
-	if message == nil {
-		buf := js.Global().Get("ArrayBuffer").New(0)
-		out := js.Global().Get("Uint8Array").New(buf)
-		port.Call("postMessage", out, []any{buf})
-		return
-	}
+// postMessage posts a binary envelope on the worker's single global channel.
+func postMessage(message []byte) {
 	buf := js.Global().Get("ArrayBuffer").New(len(message))
 	out := js.Global().Get("Uint8Array").New(buf)
-	js.CopyBytesToJS(out, message)
-	port.Call("postMessage", out, []any{buf})
+	if len(message) > 0 {
+		js.CopyBytesToJS(out, message)
+	}
+	js.Global().Call("postMessage", out, []any{buf})
 }
 
-func postError(port js.Value, err error) {
+func postError(port int64, err error) {
 	resp := &pb.Response{
 		Responses: &pb.Response_Error{
 			Error: &pb.Error{
@@ -107,22 +107,13 @@ func postError(port js.Value, err error) {
 			},
 		},
 	}
-	errmsg, err := resp.MarshalVT()
-	if err != nil {
-		panic(err)
+	errmsg, merr := resp.MarshalVT()
+	if merr != nil {
+		panic(merr)
 	}
-	postMessage(port, errmsg)
+	postMessage(frameResponse(port, errmsg))
 }
 
-func postDone(port js.Value) {
-	resp := &pb.Response{
-		Responses: &pb.Response_Done{
-			Done: &pb.Done{},
-		},
-	}
-	done, err := resp.MarshalVT()
-	if err != nil {
-		panic(err)
-	}
-	postMessage(port, done)
+func postDone(port int64) {
+	postMessage(frameResponse(port, doneMessage()))
 }

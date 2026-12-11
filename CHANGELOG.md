@@ -1,5 +1,12 @@
 ## Unreleased
 
+* The web bridge now routes every worker response over the worker's single
+  global channel instead of creating a `MessageChannel` per request. A binary
+  frame is `[int64 little-endian port][Response]`; a bare number is a
+  shared-ring signal carrying the port; port 0 is global (startup Done, pushes,
+  parse errors) and request ports start at 1. Unary round trips improved ~8%
+  p50 and SAB streams ~11% mean in the benchmark. The request/response framing
+  is internal to a bridge+worker release (the worker URL is versioned).
 * A worker build that fits in one 20 MiB part now keeps the unsplit
   `web/worker.wasm`, and `worker.js` stream-compiles it
   (`WebAssembly.instantiateStreaming`). Previously every build was split and

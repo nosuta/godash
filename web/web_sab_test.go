@@ -24,25 +24,6 @@ const (
 	testRingSlotSize = 1024
 )
 
-// sabPort captures postMessage calls, separating numeric ring signals from
-// transferable byte envelopes.
-func sabPort(signals chan struct{}, frames chan []byte) (js.Value, func()) {
-	fn := js.FuncOf(func(this js.Value, args []js.Value) any {
-		out := args[0]
-		if out.Type() == js.TypeNumber {
-			signals <- struct{}{}
-			return nil
-		}
-		b := make([]byte, out.Get("length").Int())
-		js.CopyBytesToGo(b, out)
-		frames <- b
-		return nil
-	})
-	port := js.Global().Get("Object").New()
-	port.Set("postMessage", fn)
-	return port, fn.Release
-}
-
 func newTestSharedBuffer(t *testing.T, slots, slotSize int) js.Value {
 	t.Helper()
 	ctor := js.Global().Get("SharedArrayBuffer")
@@ -94,14 +75,14 @@ func (r *testRingReader) drain() [][]byte {
 }
 
 // postRequestSAB drives one request with the optional shared-memory descriptor,
-// matching the Dart bridge message layout: [port, bytes, sab, slots, slotSize].
-func postRequestSAB(t *testing.T, port, sab js.Value, b []byte, slots, slotSize int) {
+// matching the Dart bridge message layout: [bytes, sab, slots, slotSize].
+func postRequestSAB(t *testing.T, sab js.Value, b []byte, slots, slotSize int) {
 	t.Helper()
 	u8 := js.Global().Get("Uint8Array").New(len(b))
 	if len(b) > 0 {
 		js.CopyBytesToJS(u8, b)
 	}
-	data := js.ValueOf([]any{port, u8, sab, slots, slotSize})
+	data := js.ValueOf([]any{u8, sab, slots, slotSize})
 	ev := js.Global().Get("MessageEvent").New("message", js.ValueOf(map[string]any{"data": data}))
 	onMessage(js.Global(), []js.Value{ev})
 }
@@ -119,7 +100,7 @@ func streamHandler(t *testing.T, n int, payloads [][]byte) {
 	})
 }
 
-func sabRequest(t *testing.T, port js.Value, path string) []byte {
+func sabRequest(t *testing.T, path string) []byte {
 	t.Helper()
 	req := &pb.Request{
 		Port:     200,
@@ -137,21 +118,23 @@ func TestSharedRingStreamThenDone(t *testing.T) {
 	payloads := [][]byte{[]byte("a"), []byte("bb"), []byte("ccc")}
 	streamHandler(t, len(payloads), payloads)
 
-	signals := make(chan struct{}, 16)
+	signals := make(chan int64, 16)
 	frames := make(chan []byte, 16)
-	port, release := sabPort(signals, frames)
-	defer release()
+	defer capturePostMessage(frames, signals)()
 	sab := newTestSharedBuffer(t, testRingSlots, testRingSlotSize)
 	reader := newTestRingReader(sab, testRingSlots, testRingSlotSize)
 
-	postRequestSAB(t, port, sab, sabRequest(t, port, "/sab-stream"), testRingSlots, testRingSlotSize)
+	postRequestSAB(t, sab, sabRequest(t, "/sab-stream"), testRingSlots, testRingSlotSize)
 
 	// One signal per frame, including the final Done. Nothing should fall back
 	// to the envelope while the ring has room.
 	wantSignals := len(payloads) + 1
 	for i := 0; i < wantSignals; i++ {
 		select {
-		case <-signals:
+		case port := <-signals:
+			if port != 200 {
+				t.Fatalf("signal %d: port = %d, want 200", i, port)
+			}
 		case b := <-frames:
 			t.Fatalf("unexpected envelope fallback: %x", b)
 		case <-time.After(jsTestTimeout):
@@ -169,17 +152,17 @@ func TestSharedRingStreamThenDone(t *testing.T) {
 		t.Fatalf("drained %d frames, want %d", len(got), wantSignals)
 	}
 	for i, payload := range payloads {
-		resp := &pb.Response{}
-		if err := resp.UnmarshalVT(got[i]); err != nil {
-			t.Fatalf("frame %d: unmarshal: %v", i, err)
+		port, resp := decodeFramed(t, got[i])
+		if port != 200 {
+			t.Fatalf("frame %d: port = %d, want 200", i, port)
 		}
 		if string(resp.GetRpcResponse().GetPayload()) != string(payload) {
 			t.Fatalf("frame %d out of order: %q", i, resp.GetRpcResponse().GetPayload())
 		}
 	}
-	done := &pb.Response{}
-	if err := done.UnmarshalVT(got[wantSignals-1]); err != nil {
-		t.Fatalf("done frame: unmarshal: %v", err)
+	port, done := decodeFramed(t, got[wantSignals-1])
+	if port != 200 {
+		t.Fatalf("done frame: port = %d, want 200", port)
 	}
 	if done.GetDone() == nil {
 		t.Fatalf("last frame is not Done: %+v", done)
@@ -192,10 +175,9 @@ func TestSharedRingFallsBackWhenFull(t *testing.T) {
 	payloads := [][]byte{[]byte("first"), []byte("second")}
 	streamHandler(t, len(payloads), payloads)
 
-	signals := make(chan struct{}, 16)
+	signals := make(chan int64, 16)
 	frames := make(chan []byte, 16)
-	port, release := sabPort(signals, frames)
-	defer release()
+	defer capturePostMessage(frames, signals)()
 	sab := newTestSharedBuffer(t, slots, testRingSlotSize)
 
 	// Mark the ring full and never drain it, so every frame (and Done) must
@@ -203,21 +185,27 @@ func TestSharedRingFallsBackWhenFull(t *testing.T) {
 	ctrl := js.Global().Get("Int32Array").New(sab, sharedUsedOffset, 1)
 	js.Global().Get("Atomics").Call("store", ctrl, sharedUsedOffset, slots)
 
-	postRequestSAB(t, port, sab, sabRequest(t, port, "/sab-full"), slots, testRingSlotSize)
+	postRequestSAB(t, sab, sabRequest(t, "/sab-full"), slots, testRingSlotSize)
 
 	for i, payload := range payloads {
-		resp := recvResponse(t, frames)
+		port, resp := recvFramed(t, frames)
+		if port != 200 {
+			t.Fatalf("frame %d: port = %d, want 200", i, port)
+		}
 		if string(resp.GetRpcResponse().GetPayload()) != string(payload) {
 			t.Fatalf("frame %d: unexpected fallback payload %q", i, resp.GetRpcResponse().GetPayload())
 		}
 	}
-	done := recvResponse(t, frames)
+	port, done := recvFramed(t, frames)
+	if port != 200 {
+		t.Fatalf("done frame: port = %d, want 200", port)
+	}
 	if done.GetDone() == nil {
 		t.Fatalf("expected Done envelope, got %+v", done)
 	}
 	select {
-	case <-signals:
-		t.Fatal("expected no ring signals while the ring is full")
+	case port := <-signals:
+		t.Fatalf("expected no ring signals while the ring is full, got %d", port)
 	default:
 	}
 }
@@ -228,21 +216,26 @@ func TestSharedRingFallsBackWhenFrameTooLarge(t *testing.T) {
 	large := make([]byte, slotSize*2)
 	streamHandler(t, 1, [][]byte{large})
 
-	signals := make(chan struct{}, 16)
+	signals := make(chan int64, 16)
 	frames := make(chan []byte, 16)
-	port, release := sabPort(signals, frames)
-	defer release()
+	defer capturePostMessage(frames, signals)()
 	sab := newTestSharedBuffer(t, testRingSlots, slotSize)
 	reader := newTestRingReader(sab, testRingSlots, slotSize)
 
-	postRequestSAB(t, port, sab, sabRequest(t, port, "/sab-large"), testRingSlots, slotSize)
+	postRequestSAB(t, sab, sabRequest(t, "/sab-large"), testRingSlots, slotSize)
 
-	big := recvResponse(t, frames)
+	port, big := recvFramed(t, frames)
+	if port != 200 {
+		t.Fatalf("fallback frame: port = %d, want 200", port)
+	}
 	if len(big.GetRpcResponse().GetPayload()) != len(large) {
 		t.Fatalf("unexpected fallback payload size: %d", len(big.GetRpcResponse().GetPayload()))
 	}
 	select {
-	case <-signals:
+	case port := <-signals:
+		if port != 200 {
+			t.Fatalf("signal: port = %d, want 200", port)
+		}
 	case <-time.After(jsTestTimeout):
 		t.Fatal("expected Done as a ring signal")
 	}
@@ -250,9 +243,9 @@ func TestSharedRingFallsBackWhenFrameTooLarge(t *testing.T) {
 	if len(ringFrames) != 1 {
 		t.Fatalf("drained %d ring frames, want 1", len(ringFrames))
 	}
-	done := &pb.Response{}
-	if err := done.UnmarshalVT(ringFrames[0]); err != nil {
-		t.Fatal(err)
+	port, done := decodeFramed(t, ringFrames[0])
+	if port != 200 {
+		t.Fatalf("done frame: port = %d, want 200", port)
 	}
 	if done.GetDone() == nil {
 		t.Fatalf("expected Done in the ring, got %+v", done)

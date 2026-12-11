@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"os"
@@ -345,7 +346,13 @@ func TestCallSinkStreamOrdering(t *testing.T) {
 		t.Fatalf("expected %d responses, got %d", n, len(got))
 	}
 	for i, b := range got {
-		resp := parseResponse(t, b)
+		if len(b) < ResponseHeaderBytes {
+			t.Fatalf("response %d: frame is %d bytes, want at least %d", i, len(b), ResponseHeaderBytes)
+		}
+		if port := int64(binary.LittleEndian.Uint64(b[:ResponseHeaderBytes])); port != 9 {
+			t.Fatalf("response %d: port = %d, want 9", i, port)
+		}
+		resp := parseResponse(t, b[ResponseHeaderBytes:])
 		if resp.GetRpcResponse() == nil {
 			t.Fatalf("response %d is not RpcResponse: %+v", i, resp)
 		}

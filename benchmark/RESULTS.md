@@ -66,11 +66,11 @@ go run ./benchmark/web/driver --dir benchmark/web --n 2000
 ```
 
 The web page (`benchmark/web/index.html` + `bench.js` + `worker.js`) drives
-the real worker protocol: global Done handshake, Init exchange, then one
-fresh `MessageChannel` per call, timing each round trip with
-`performance.now()`. The driver serves every response with COOP/COEP so the
-page is cross-origin isolated and `SharedArrayBuffer` is available for
-`--mode sab`.
+the real worker protocol: global Done handshake, Init exchange, then requests on
+the worker's single global channel (responses are framed with the request port),
+timing each round trip with `performance.now()`. The driver serves every response
+with COOP/COEP so the page is cross-origin isolated and `SharedArrayBuffer` is
+available for `--mode sab`.
 
 ## P1 — Response zero-copy + allocator contract
 
@@ -265,11 +265,8 @@ Notes:
   measured mean ~242 µs before buffer reuse and ~155 µs after in the
   investigation harness.
 - Unary is dominated by the worker round trip and per-call `MessageChannel`;
-  buffer reuse does not move it. A JS-only echo measured a fresh
-  `MessageChannel` + port transfer + one hop at p50 ~25–30 µs versus ~20 µs
-  when the response came back over the worker's global channel with an id
-  (~10 µs saved). Routing unary responses through the global channel (adding a
-  `port` field to `Response`) is deferred, not done here.
+  buffer reuse does not move it. The global response channel below removes the
+  per-call channel.
 - `Backpressure.block` previously sent one full unary credit RPC per drained
   item (a new `MessageChannel` on web). Credits are now coalesced into one
   grant per event-loop turn; unit tests cover the coalescing and the
@@ -294,6 +291,35 @@ Reproduce the long-stream slot-reuse case with the new harness flag:
 ```sh
 go run ./benchmark/web/driver --dir benchmark/web --n 300 --mode sab --count 200 --slots 64
 ```
+
+### P7b — Global response channel
+
+Re-measured after routing every worker response over the worker's single global
+channel: a request no longer transfers a `MessageChannel`, each binary response
+is `[int64 LE port][Response]`, and a bare number is a shared-ring signal
+carrying the port. Same harness and same-session A/B against the P7 worker
+(commit `bf8abad`, per-port protocol), standard Go wasm, headless Chrome, n=800
+after 80 warmup, 64 B payload, 4 frames per stream. Three alternating pairs;
+medians:
+
+| mode | per-port p50 / mean | global p50 / mean | delta (p50 / mean) |
+|---|---|---|---|
+| unary (envelope) | 120 / 135.0 µs | 110 / 127.0 µs | −8.3% / −5.9% |
+| stream (envelope) | 165 / 175.5 µs | 155 / 166.1 µs | −6.1% / −5.4% |
+| stream (SAB) | 120 / 145.9 µs | 115 / 129.6 µs | −4.2% / −11.2% |
+
+Notes:
+
+- The unary win is the removed per-call `MessageChannel` creation + port
+  transfer + teardown (a JS-only echo measured ~10 µs). Streams save one
+  channel per stream; the 8-byte port header is written into the reused marshal
+  buffer, so framing adds no allocation.
+- Port 0 is global (startup Done, pushes, parse errors); request ports start
+  at 1. A completed unary's trailing Done is dropped by port.
+- Keep `rpc.ResponseHeaderBytes`, `web/frame.go`'s `responseFrameHeader` and
+  `lib/bridge/response_frame.dart`'s `kResponseHeaderBytes` in sync.
+- The request/response framing is internal to a bridge+worker release; the
+  worker URL is versioned, so a new bridge loads the matching worker.
 
 ## Notes
 

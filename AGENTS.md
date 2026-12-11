@@ -189,19 +189,40 @@ preamble (`void* message; int size;`).
   consumer. The producer updates the frame counter with `Atomics.add` only after
   writing the payload; the consumer copies the frame out and then `Atomics.sub`.
 - Fallback is mandatory: a frame larger than `slotBytes - 4`, or any frame
-  written while `used == slots`, goes out as a transferable envelope. Because
+  written while `used == slots`, goes out as a framed binary envelope. Because
   the worker emits exactly one message per frame (numeric signal for a ring
-  frame, byte envelope otherwise) in order, and Dart drains only on numeric
+  frame, binary envelope otherwise) in order, and Dart drains only on numeric
   signals, mixed SAB/envelope framing preserves ordering. Do not drain the ring
   on byte messages.
-- A `SharedArrayBuffer` is never transferred (it is shared by reference); only
-  the request `ArrayBuffer` and the `MessagePort` go in the transfer list.
+- A `SharedArrayBuffer` is never transferred (it is shared by reference); the
+  request `ArrayBuffer` is the only transferable.
 - Streaming only: `rpcUnsafe`/unary never allocates a ring.
 - Works on both standard Go wasm and TinyGo: only `syscall/js` APIs TinyGo
   supports are used (`Value.New` with args, `SetIndex`, `Call("subarray")`,
   `js.CopyBytesToJS`/`CopyBytesToGo`, `js.Global().Get("Atomics"|"Int32Array"|
   "Uint8Array")`). Verified end to end with a TinyGo `-panic=trap -opt=2` worker
   in the benchmark (ring used, zero fallbacks).
+
+### 7. Web response channel (P7)
+
+- There is **one** worker->Dart channel: the worker's global `postMessage`.
+  Do not reintroduce a `MessageChannel` per request; `Bridge.rpcUnsafe` and
+  `Bridge.rpcStream` only post the request `[bytes]` (plus the optional ring
+  descriptor `sab, slots, slotBytes`) and transfer the request `ArrayBuffer`.
+- Every binary frame is `[int64 little-endian port][Response]`. `rpc.CallSink`
+  writes the header in front of its reused marshal buffer (`rpc/frame.go`,
+  `lib/bridge/response_frame.dart`, `web/frame.go` must agree); `rpc.Call`
+  (native) does not frame.
+- A bare number is a shared-ring signal carrying the request port; Dart drains
+  only that stream's ring. An envelope fallback for the same stream is the
+  framed binary message, sent in order on the same channel.
+- Port 0 is global: the startup Done (which triggers Init), pushes, and worker
+  parse errors. Request ports start at 1.
+- `Bridge._pendingUnary` is keyed by port; a completed unary response is
+  followed by a trailing Done on the same port, which is dropped via
+  `_closedPorts`. Init and Cancel emit only Done, so they have no trailing Done.
+- The request/response protocol is internal to the bridge and worker; they ship
+  together (the worker URL is versioned). Keep the framing constants in sync.
 
 ## Code generation pipeline
 

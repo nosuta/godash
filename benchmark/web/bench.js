@@ -2,9 +2,11 @@
 //
 // Drives the godash web worker exactly like lib/bridge/bridge_web.dart:
 // - the worker posts a global Done once it is up,
-// - each call uses a fresh MessageChannel and posts [port2, view] with
-//   transfer list [port2, ab],
-// - the response arrives on port1 as a Uint8Array envelope, ending with Done.
+// - each call posts [view] (plus an optional ring descriptor) and transfers
+//   only the request ArrayBuffer,
+// - responses arrive on the worker's single global channel, framed as
+//   [int64 LE port][Response]; a bare number is a shared-ring signal for that
+//   port, ending with a Done frame.
 //
 // `mode` selects the measured path:
 // - unary  (default): one request/one response per iteration (envelope),
@@ -72,60 +74,69 @@ function encodeEchoRequest(port, payload) {
   return encodeRpcRequest(port, ECHO_PATH, payload);
 }
 
-// rpcOnce mirrors Bridge.rpcUnsafe: fresh MessageChannel per call, resolve on
-// the first response envelope, ignore the trailing Done.
-function rpcOnce(worker, requestBytes) {
+// The worker posts every response on its single global channel: a binary frame
+// is [little-endian int64 port][Response], and a bare number is a shared-ring
+// signal carrying the port. Route both to the handler registered for that port.
+const pending = new Map();
+
+function installRouter(worker) {
+  worker.onmessage = (event) => {
+    const data = event.data;
+    let port;
+    if (typeof data === 'number') {
+      port = data;
+    } else if (data instanceof Uint8Array) {
+      if (data.byteLength < 8) return;
+      port = new DataView(data.buffer, data.byteOffset, 8).getInt32(0, true);
+    } else {
+      return;
+    }
+    const handler = pending.get(port);
+    if (handler) handler(data);
+  };
+}
+
+// rpcOnce sends one unary request and resolves on its first response. The
+// request's trailing Done arrives after the handler is removed and is ignored.
+function rpcOnce(worker, port, requestBytes) {
   return new Promise((resolve, reject) => {
-    const ch = new MessageChannel();
-    const responses = [];
-    ch.port1.onmessage = (message) => {
-      const data = message.data;
+    pending.set(port, (data) => {
+      if (typeof data === 'number') return;
+      pending.delete(port);
       if (!data) {
         reject(new Error('rpc response data is null'));
         return;
       }
-      responses.push(data);
-      // Resolve on the first message; the worker then posts Done which we
-      // simply let arrive before closing the ports below.
-      resolve(responses[0]);
-      setTimeout(() => {
-        ch.port2.close();
-        ch.port1.close();
-      }, 0);
-    };
+      resolve(data);
+    });
     const ab = new ArrayBuffer(requestBytes.length);
     const view = new Uint8Array(ab);
     view.set(requestBytes);
-    worker.postMessage([ch.port2, view], [ch.port2, ab]);
+    worker.postMessage([view], [ab]);
   });
 }
 
-// streamOnce mirrors Bridge.rpcStream over the transferable envelope: the
-// worker posts one Uint8Array per frame and finishes with Done. We resolve once
-// `count` frames arrived and let Done arrive before closing.
-function streamOnce(worker, requestBytes, count) {
+// streamOnce sends one streaming request and resolves when `count` frames have
+// arrived. Frames are binary envelopes (or a shared-ring signal, if the caller
+// configured a ring).
+function streamOnce(worker, port, requestBytes, count) {
   return new Promise((resolve, reject) => {
-    const ch = new MessageChannel();
     let frames = 0;
-    ch.port1.onmessage = (message) => {
-      const data = message.data;
+    pending.set(port, (data) => {
+      if (typeof data === 'number') return;
       if (!data) {
         reject(new Error('stream response data is null'));
         return;
       }
-      frames++;
-      if (frames >= count) {
+      if (++frames >= count) {
+        pending.delete(port);
         resolve(frames);
-        setTimeout(() => {
-          ch.port2.close();
-          ch.port1.close();
-        }, 0);
       }
-    };
+    });
     const ab = new ArrayBuffer(requestBytes.length);
     const view = new Uint8Array(ab);
     view.set(requestBytes);
-    worker.postMessage([ch.port2, view], [ch.port2, ab]);
+    worker.postMessage([view], [ab]);
   });
 }
 
@@ -136,25 +147,21 @@ function streamOnce(worker, requestBytes, count) {
 let sabRingFrames = 0;
 let sabFallbackFrames = 0;
 
-function streamOnceSab(worker, requestBytes, count, slots, slotBytes) {
+function streamOnceSab(worker, port, requestBytes, count, slots, slotBytes) {
   const sab = new SharedArrayBuffer(16 + slots * slotBytes);
   const ctrl = new Int32Array(sab, 0, 1);
   const words = new Int32Array(sab);
   const bytes = new Uint8Array(sab);
   let read = 0;
   return new Promise((resolve, reject) => {
-    const ch = new MessageChannel();
     let frames = 0;
     const done = () => {
+      pending.delete(port);
       resolve(frames);
-      setTimeout(() => {
-        ch.port2.close();
-        ch.port1.close();
-      }, 0);
     };
     const drain = () => {
-      const pending = Atomics.load(ctrl, 0);
-      for (let i = 0; i < pending; i++) {
+      const pendingFrames = Atomics.load(ctrl, 0);
+      for (let i = 0; i < pendingFrames; i++) {
         const base = 16 + read * slotBytes;
         const length = words[base / 4];
         if (length > 0 && base + 4 + length <= bytes.length) {
@@ -168,8 +175,7 @@ function streamOnceSab(worker, requestBytes, count, slots, slotBytes) {
         done();
       }
     };
-    ch.port1.onmessage = (message) => {
-      const data = message.data;
+    pending.set(port, (data) => {
       if (typeof data === 'number') {
         drain();
         return;
@@ -183,11 +189,11 @@ function streamOnceSab(worker, requestBytes, count, slots, slotBytes) {
       if (frames >= count) {
         done();
       }
-    };
+    });
     const ab = new ArrayBuffer(requestBytes.length);
     const view = new Uint8Array(ab);
     view.set(requestBytes);
-    worker.postMessage([ch.port2, view, sab, slots, slotBytes], [ch.port2, ab]);
+    worker.postMessage([view, sab, slots, slotBytes], [ab]);
   });
 }
 
@@ -212,15 +218,17 @@ async function main() {
       resolve(e.data);
     };
   });
+  installRouter(worker);
 
   const runOnce = () => {
+    const port = nextPort++;
     switch (MODE) {
       case 'stream':
-        return streamOnce(worker, encodeRpcRequest(nextPort++, GATED_STREAM_PATH, streamPayload), COUNT);
+        return streamOnce(worker, port, encodeRpcRequest(port, GATED_STREAM_PATH, streamPayload), COUNT);
       case 'sab':
-        return streamOnceSab(worker, encodeRpcRequest(nextPort++, GATED_STREAM_PATH, streamPayload), COUNT, SLOTS, 64);
+        return streamOnceSab(worker, port, encodeRpcRequest(port, GATED_STREAM_PATH, streamPayload), COUNT, SLOTS, 64);
       default:
-        return rpcOnce(worker, encodeEchoRequest(nextPort++, payload));
+        return rpcOnce(worker, port, encodeEchoRequest(port, payload));
     }
   };
 

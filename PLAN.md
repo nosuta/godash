@@ -259,10 +259,15 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
       to ~2.0 µs, but end-to-end long SAB streams regressed (~1.16 ms →
       ~1.25 ms) because the faster producer triggered more full-ring envelope
       fallbacks. Reverted.
-- [ ] Deferred: route responses over the worker's global channel (add a `port`
-      field to `Response`) and drop the per-call `MessageChannel`; a JS echo
-      measured ~10 µs saved per unary round trip. A persistent unary ring is
-      the natural follow-up.
+- [x] Global response channel: every worker response now goes over the worker's
+      single global `postMessage`, framed as `[int64 LE port][Response]`, and a
+      bare number is a shared-ring signal carrying the port. The bridge routes
+      unary completions and stream frames by port, so a request no longer
+      transfers a `MessageChannel` (unary −8% p50, SAB mean −11%). Port 0 is
+      global (startup Done, pushes, parse errors); request ports start at 1.
+      `rpc.CallSink` writes the header (`rpc/frame.go`), `web/frame.go` frames
+      worker-built Done/error/push messages, and
+      `lib/bridge/response_frame.dart` decodes it.
 
 ## Target ownership & allocator rules (after P1/P4)
 
@@ -297,4 +302,4 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
 | P4 Request ownership transfer | done (zero-copy request parse; no `C.GoBytes`) |
 | P5 Stream backpressure | done (pure-Dart strategies + `rpc.FlowGate` credit signal) |
 | P6 SharedArrayBuffer (opt-in) | done (per-stream ring + fallback; ~14–18% faster web streams) |
-| P7 Web worker response hot path | done (CallSink/reused marshal buffer, buffered relay, readiness completer, SAB reader fix, credit coalescing; global response channel deferred) |
+| P7 Web worker response hot path | done (CallSink/reused marshal buffer, buffered relay, readiness completer, SAB reader fix, credit coalescing, global response channel) |

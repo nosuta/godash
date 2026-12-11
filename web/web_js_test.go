@@ -6,14 +6,15 @@
 //	(cd cmd/go_js_wasm_exec && go build -o /tmp/go_js_wasm_exec .)
 //	GOOS=js GOARCH=wasm go test -exec /tmp/go_js_wasm_exec ./web
 //
-// The Dart side of the protocol sends [MessagePort, Uint8Array] pairs and
-// expects Uint8Array responses posted back to the port, finishing with a
-// Done response. Here the port is a plain JS object with a postMessage
-// capture, which lets us assert the exact bytes the worker posts back.
+// The Dart side sends a request as [Uint8Array] (plus an optional shared-memory
+// descriptor) and every response comes back on the worker's single global
+// channel, prefixed with the little-endian request port. A bare number on that
+// channel is a shared-ring signal carrying the port.
 package web
 
 import (
 	"context"
+	"encoding/binary"
 	"log/slog"
 	"os"
 	"testing"
@@ -27,53 +28,81 @@ import (
 
 const jsTestTimeout = 10 * time.Second
 
+// testResponseHeader mirrors rpc.ResponseHeaderBytes.
+const testResponseHeader = 8
+
 func TestMain(m *testing.M) {
 	slog.SetLogLoggerLevel(slog.LevelError)
 	os.Exit(m.Run())
 }
 
-// fakePort returns a JS object with a postMessage function that pushes the
-// posted Uint8Array bytes onto ch, mirroring the MessagePort the Dart side
-// transfers to the worker.
-func fakePort(ch chan []byte) (port js.Value, release func()) {
+// capturePostMessage replaces the worker's global postMessage so tests can see
+// the frames the worker posts. Binary frames go to frames; numeric ring signals
+// go to signals when it is non-nil.
+func capturePostMessage(frames chan []byte, signals chan int64) (release func()) {
 	fn := js.FuncOf(func(this js.Value, args []js.Value) any {
 		out := args[0]
+		if out.Type() == js.TypeNumber {
+			if signals != nil {
+				signals <- int64(out.Int())
+			}
+			return nil
+		}
 		b := make([]byte, out.Get("length").Int())
 		js.CopyBytesToGo(b, out)
-		ch <- b
+		frames <- b
 		return nil
 	})
-	port = js.Global().Get("Object").New()
-	port.Set("postMessage", fn)
-	return port, fn.Release
+	orig := js.Global().Get("postMessage")
+	js.Global().Set("postMessage", fn)
+	return func() {
+		js.Global().Set("postMessage", orig)
+		fn.Release()
+	}
+}
+
+// decodeFramed splits a worker frame into its request port and Response.
+func decodeFramed(t *testing.T, b []byte) (int64, *pb.Response) {
+	t.Helper()
+	if len(b) < testResponseHeader {
+		t.Fatalf("frame is %d bytes, want at least %d", len(b), testResponseHeader)
+	}
+	port := int64(binary.LittleEndian.Uint64(b[:testResponseHeader]))
+	resp := &pb.Response{}
+	if err := resp.UnmarshalVT(b[testResponseHeader:]); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	return port, resp
+}
+
+func recvFramed(t *testing.T, ch chan []byte) (int64, *pb.Response) {
+	t.Helper()
+	select {
+	case b := <-ch:
+		return decodeFramed(t, b)
+	case <-time.After(jsTestTimeout):
+		t.Fatal("timed out waiting for worker response")
+		return 0, nil
+	}
+}
+
+func recvResponse(t *testing.T, ch chan []byte) *pb.Response {
+	t.Helper()
+	_, resp := recvFramed(t, ch)
+	return resp
 }
 
 // postRequest drives one request through the worker's onMessage handler the
-// same way the Dart bridge would: a MessageEvent whose data is [port, bytes].
-func postRequest(t *testing.T, port js.Value, b []byte) {
+// same way the Dart bridge would: a MessageEvent whose data is [bytes].
+func postRequest(t *testing.T, b []byte) {
 	t.Helper()
 	u8 := js.Global().Get("Uint8Array").New(len(b))
 	if len(b) > 0 {
 		js.CopyBytesToJS(u8, b)
 	}
-	data := js.ValueOf([]any{port, u8})
+	data := js.ValueOf([]any{u8})
 	ev := js.Global().Get("MessageEvent").New("message", js.ValueOf(map[string]any{"data": data}))
 	onMessage(js.Global(), []js.Value{ev})
-}
-
-func recvResponse(t *testing.T, ch chan []byte) *pb.Response {
-	t.Helper()
-	select {
-	case b := <-ch:
-		resp := &pb.Response{}
-		if err := resp.UnmarshalVT(b); err != nil {
-			t.Fatalf("unmarshal response: %v", err)
-		}
-		return resp
-	case <-time.After(jsTestTimeout):
-		t.Fatal("timed out waiting for worker response")
-		return nil
-	}
 }
 
 func resetWebHandlers(t *testing.T) {
@@ -89,12 +118,14 @@ func resetWebHandlers(t *testing.T) {
 func TestOnMessageBadProtobuf(t *testing.T) {
 	resetWebHandlers(t)
 	ch := make(chan []byte, 16)
-	port, release := fakePort(ch)
-	defer release()
+	defer capturePostMessage(ch, nil)()
 
-	postRequest(t, port, []byte{0xFF, 0xFF, 0xFF})
+	postRequest(t, []byte{0xFF, 0xFF, 0xFF})
 
-	resp := recvResponse(t, ch)
+	port, resp := recvFramed(t, ch)
+	if port != 0 {
+		t.Fatalf("parse error frame has port %d, want 0", port)
+	}
 	if resp.GetError() == nil {
 		t.Fatalf("expected error response, got %+v", resp)
 	}
@@ -117,8 +148,7 @@ func TestOnMessageRPCEcho(t *testing.T) {
 	})
 
 	ch := make(chan []byte, 16)
-	port, release := fakePort(ch)
-	defer release()
+	defer capturePostMessage(ch, nil)()
 
 	req := &pb.Request{
 		Port:     100,
@@ -128,9 +158,12 @@ func TestOnMessageRPCEcho(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	postRequest(t, port, b)
+	postRequest(t, b)
 
-	resp := recvResponse(t, ch)
+	port, resp := recvFramed(t, ch)
+	if port != 100 {
+		t.Fatalf("response port = %d, want 100", port)
+	}
 	if resp.GetRpcResponse() == nil {
 		t.Fatalf("expected rpc_response, got %+v", resp)
 	}
@@ -138,7 +171,10 @@ func TestOnMessageRPCEcho(t *testing.T) {
 		t.Fatalf("unexpected payload: %q", resp.GetRpcResponse().GetPayload())
 	}
 
-	done := recvResponse(t, ch)
+	port, done := recvFramed(t, ch)
+	if port != 100 {
+		t.Fatalf("done port = %d, want 100", port)
+	}
 	if done.GetDone() == nil {
 		t.Fatalf("expected done response after rpc, got %+v", done)
 	}
@@ -158,8 +194,7 @@ func TestOnMessageStreamThenDone(t *testing.T) {
 	})
 
 	ch := make(chan []byte, 16)
-	port, release := fakePort(ch)
-	defer release()
+	defer capturePostMessage(ch, nil)()
 
 	req := &pb.Request{
 		Port:     101,
@@ -169,10 +204,13 @@ func TestOnMessageStreamThenDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	postRequest(t, port, b)
+	postRequest(t, b)
 
 	for i := 0; i < n; i++ {
-		resp := recvResponse(t, ch)
+		port, resp := recvFramed(t, ch)
+		if port != 101 {
+			t.Fatalf("response %d: port = %d, want 101", i, port)
+		}
 		if resp.GetRpcResponse() == nil {
 			t.Fatalf("response %d: expected rpc_response, got %+v", i, resp)
 		}
@@ -180,7 +218,10 @@ func TestOnMessageStreamThenDone(t *testing.T) {
 			t.Fatalf("response %d out of order: %v", i, got)
 		}
 	}
-	done := recvResponse(t, ch)
+	port, done := recvFramed(t, ch)
+	if port != 101 {
+		t.Fatalf("done port = %d, want 101", port)
+	}
 	if done.GetDone() == nil {
 		t.Fatalf("expected done response after stream, got %+v", done)
 	}
@@ -200,8 +241,7 @@ func TestOnMessageInit(t *testing.T) {
 	})
 
 	ch := make(chan []byte, 16)
-	port, release := fakePort(ch)
-	defer release()
+	defer capturePostMessage(ch, nil)()
 
 	req := &pb.Request{
 		Port: 102,
@@ -215,10 +255,13 @@ func TestOnMessageInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	postRequest(t, port, b)
+	postRequest(t, b)
 
 	// A successful init produces no responses other than the final Done.
-	done := recvResponse(t, ch)
+	port, done := recvFramed(t, ch)
+	if port != 102 {
+		t.Fatalf("done port = %d, want 102", port)
+	}
 	if done.GetDone() == nil {
 		t.Fatalf("expected done response after init, got %+v", done)
 	}
@@ -233,8 +276,7 @@ func TestOnMessageInit(t *testing.T) {
 func TestOnMessageNonMessageEvent(t *testing.T) {
 	resetWebHandlers(t)
 	ch := make(chan []byte, 16)
-	_, release := fakePort(ch)
-	defer release()
+	defer capturePostMessage(ch, nil)()
 
 	// A plain object (not a MessageEvent) must be ignored: no panic, no
 	// responses.
@@ -250,19 +292,7 @@ func TestOnMessageNonMessageEvent(t *testing.T) {
 
 func TestWebPusherPostsResponseEnvelope(t *testing.T) {
 	posted := make(chan []byte, 16)
-	orig := js.Global().Get("postMessage")
-	stub := js.FuncOf(func(this js.Value, args []js.Value) any {
-		out := args[0]
-		b := make([]byte, out.Get("length").Int())
-		js.CopyBytesToGo(b, out)
-		posted <- b
-		return nil
-	})
-	js.Global().Set("postMessage", stub)
-	defer func() {
-		js.Global().Set("postMessage", orig)
-		stub.Release()
-	}()
+	defer capturePostMessage(posted, nil)()
 
 	err := webPusher(&pb.Push{Type: "tick", Payload: []byte("p")}, 7)
 	if err != nil {
@@ -270,9 +300,9 @@ func TestWebPusherPostsResponseEnvelope(t *testing.T) {
 	}
 	select {
 	case b := <-posted:
-		resp := &pb.Response{}
-		if err := resp.UnmarshalVT(b); err != nil {
-			t.Fatalf("unmarshal posted response: %v", err)
+		port, resp := decodeFramed(t, b)
+		if port != 0 {
+			t.Fatalf("push frame has port %d, want 0", port)
 		}
 		if resp.GetPush() == nil {
 			t.Fatalf("expected push response, got %+v", resp)

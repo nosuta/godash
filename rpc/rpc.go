@@ -198,23 +198,25 @@ func (r *rpc) Call(ctx context.Context, req *pb.Request) chan []byte {
 }
 
 // CallSink is the synchronous-sink variant of Call. It runs the request on the
-// calling goroutine, invokes sink for each marshaled response, and returns when
+// calling goroutine, invokes sink for each encoded response, and returns when
 // the handler finishes (or the sink reports an error).
 //
-// sink must consume the bytes before returning: dispatch reuses one marshal
-// buffer across the responses of a request, which avoids the per-response
-// allocation and the GC pressure it causes on wasm. Copying the bytes (a ring
-// write or postMessage) is enough.
+// Each buffer begins with ResponseHeaderBytes of little-endian port followed by
+// the encoded Response (see frame.go). sink must consume the bytes before
+// returning: CallSink reuses one marshal buffer across the responses of a
+// request, which avoids the per-response allocation and the GC pressure it
+// causes on wasm. Copying the bytes (a ring write or postMessage) is enough.
 func (r *rpc) CallSink(ctx context.Context, req *pb.Request, sink func([]byte) error) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
 	}
+	port := req.Port
 	var scratch []byte
 	return r.dispatch(ctx, req, func(resp *pb.Response) error {
 		var err error
-		scratch, err = appendResponse(scratch[:0], resp)
+		scratch, err = appendResponse(scratch[:0], port, resp)
 		if err != nil {
 			// Skip an unencodable response; the next one can still reuse the
 			// scratch buffer.

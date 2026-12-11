@@ -6,8 +6,6 @@ package web
 
 import (
 	"syscall/js"
-
-	"github.com/nosuta/godash/v2/pb"
 )
 
 // Shared-memory ring layout (mirrored by lib/bridge/shared_ring.dart):
@@ -16,67 +14,73 @@ import (
 //	offset 16 + i*slot   int32  little-endian frame length, then payload
 //
 // A frame written to the ring is signalled with a bare numeric postMessage on
-// the stream's MessagePort. Frames that do not fit (or a full ring) fall back
-// to the existing transferable-envelope postMessage, so the consumer never
-// observes reordering: the worker emits exactly one message per frame, in
-// order, and the consumer only drains the ring on numeric signals.
+// the worker's global channel, carrying the request port. Frames that do not
+// fit (or a full ring) fall back to the framed binary envelope, so the consumer
+// never observes reordering: the worker emits exactly one message per frame, in
+// order, and the consumer only drains a ring on numeric signals.
 const (
 	sharedUsedOffset  = 0
 	sharedPayloadBase = 16
 	sharedFrameHeader = 4
 )
 
-// responseSink abstracts where worker responses go: the envelope (default) or
-// a shared-memory ring when the request opted in.
+// responseSink abstracts where worker responses go: the framed envelope
+// (default) or a shared-memory ring when the request opted in. Frames are
+// already prefixed with the request port by rpc.CallSink.
 type responseSink interface {
+	setPort(port int64)
 	send(message []byte)
 	done()
 }
 
-// envelopeSink posts each frame as a transferable Uint8Array envelope.
-type envelopeSink struct{ port js.Value }
+// envelopeSink posts each frame as a transferable Uint8Array envelope on the
+// global channel.
+type envelopeSink struct{ port int64 }
 
-func (s envelopeSink) send(message []byte) { postMessage(s.port, message) }
-func (s envelopeSink) done()               { postDone(s.port) }
+func (s *envelopeSink) setPort(port int64)  { s.port = port }
+func (s *envelopeSink) send(message []byte) { postMessage(message) }
+func (s *envelopeSink) done()               { postDone(s.port) }
 
 // sharedSink publishes frames into the shared ring and falls back to the
 // envelope when a frame cannot be published.
 type sharedSink struct {
-	port js.Value
+	port int64
 	ring *sharedRing
 }
 
-func (s sharedSink) send(message []byte) {
+func (s *sharedSink) setPort(port int64) { s.port = port }
+
+func (s *sharedSink) send(message []byte) {
 	if s.ring.write(s.port, message) {
 		return
 	}
-	postMessage(s.port, message)
+	postMessage(message)
 }
 
-func (s sharedSink) done() {
-	done, err := (&pb.Response{Responses: &pb.Response_Done{Done: &pb.Done{}}}).MarshalVT()
-	if err != nil || !s.ring.write(s.port, done) {
-		postDone(s.port)
+func (s *sharedSink) done() {
+	done := frameResponse(s.port, doneMessage())
+	if !s.ring.write(s.port, done) {
+		postMessage(done)
 	}
 }
 
 // newResponseSink reads the optional shared-memory ring descriptor from the
 // worker message. Messages without a descriptor keep the envelope path.
-func newResponseSink(data js.Value, port js.Value) responseSink {
-	sab := data.Index(2)
+func newResponseSink(data js.Value) responseSink {
+	sab := data.Index(1)
 	if sab.Type() != js.TypeObject || sab.Get("byteLength").IsUndefined() {
-		return envelopeSink{port: port}
+		return &envelopeSink{}
 	}
-	slots := data.Index(3).Int()
-	slotSize := data.Index(4).Int()
+	slots := data.Index(2).Int()
+	slotSize := data.Index(3).Int()
 	if slots <= 0 || slotSize <= sharedFrameHeader || slotSize%4 != 0 {
-		return envelopeSink{port: port}
+		return &envelopeSink{}
 	}
 	required := sharedPayloadBase + slots*slotSize
 	if sab.Get("byteLength").Int() < required {
-		return envelopeSink{port: port}
+		return &envelopeSink{}
 	}
-	return sharedSink{port: port, ring: newSharedRing(sab, slots, slotSize)}
+	return &sharedSink{ring: newSharedRing(sab, slots, slotSize)}
 }
 
 // sharedRing writes framed responses into a SharedArrayBuffer. Exactly one
@@ -106,7 +110,7 @@ func newSharedRing(sab js.Value, slots, slotSize int) *sharedRing {
 // write attempts to publish message into the ring. It returns false when the
 // frame cannot be published (too large or the ring is full), in which case the
 // caller must fall back to a transferable envelope postMessage.
-func (r *sharedRing) write(port js.Value, message []byte) bool {
+func (r *sharedRing) write(port int64, message []byte) bool {
 	if len(message) > r.slotSize-sharedFrameHeader {
 		return false
 	}
@@ -128,7 +132,8 @@ func (r *sharedRing) write(port js.Value, message []byte) bool {
 	return true
 }
 
-// postSignal wakes the consumer without transferring any payload bytes.
-func postSignal(port js.Value) {
-	port.Call("postMessage", 1)
+// postSignal wakes the consumer without transferring any payload bytes. The
+// number is the request port, which selects the stream's ring on the Dart side.
+func postSignal(port int64) {
+	js.Global().Call("postMessage", js.ValueOf(port))
 }
