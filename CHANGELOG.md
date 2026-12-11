@@ -1,5 +1,11 @@
 ## Unreleased
 
+* `godash web run --wasm` no longer adds godash's COOP/COEP `--web-header`
+  flags: Flutter's dart2wasm dev server already sets them, and the duplicated
+  value (`credentialless, require-corp`) made the browser reject the Go worker
+  script with `net::ERR_BLOCKED_BY_RESPONSE`
+  (`coep-frame-resource-needs-coep-header`). DDC runs still get godash's
+  headers. The `--wasm` detection strips the shell quotes `forwardArgs` adds.
 * The web bridge decodes the framed response port with two 32-bit reads instead
   of `ByteData.getInt64`, which dart2js (the DDC `godash web run` server) does
   not support ("Int64 accessor not supported by dart2js"). Flow-credit grants

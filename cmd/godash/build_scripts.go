@@ -155,8 +155,30 @@ const webDevCrossOriginHeaders = `--web-header "Cross-Origin-Opener-Policy=same-
 // webRunCommand is the flutter dev-server invocation used by `godash web run`.
 // forwarded is the pre-quoted Flutter argument string from the CLI (empty for
 // none). Godash's own flags come last so a conflicting user flag cannot win.
+//
+// Flutter's dart2wasm dev server (`--wasm`) already sets COOP/COEP itself.
+// Adding godash's headers as well produces a duplicated value such as
+// "credentialless, require-corp"; the browser then rejects the worker script
+// with net::ERR_BLOCKED_BY_RESPONSE (coep-frame-resource-needs-coep-header).
+// Only the DDC dev server needs godash's cross-origin headers.
 func webRunCommand(forwarded string) string {
-	return `flutter run` + forwarded + ` -d web-server ` + webDevCrossOriginHeaders
+	cmd := `flutter run` + forwarded + ` -d web-server`
+	if forwardedHasFlag(forwarded, "--wasm") {
+		return cmd
+	}
+	return cmd + ` ` + webDevCrossOriginHeaders
+}
+
+// forwardedHasFlag reports whether the pre-quoted forwarded argument string
+// contains flag as a standalone token. forwardArgs shell-quotes every argument
+// (for example `'--wasm'`), so strip the quotes before comparing.
+func forwardedHasFlag(forwarded, flag string) bool {
+	for _, f := range strings.Fields(forwarded) {
+		if strings.Trim(f, "'") == flag {
+			return true
+		}
+	}
+	return false
 }
 
 // flutterWebBuild is the Flutter build command for `godash web build`.

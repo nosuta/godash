@@ -107,6 +107,22 @@ func TestWebScriptsProvideSqliteAssets(t *testing.T) {
 		!strings.Contains(s, "Cross-Origin-Embedder-Policy=require-corp") {
 		t.Errorf("web run must send cross-origin isolation headers:\n%s", s)
 	}
+	// Flutter's dart2wasm dev server sets COOP/COEP itself; duplicating them
+	// yields "credentialless, require-corp" and the browser blocks the worker
+	// script with coep-frame-resource-needs-coep-header.
+	for _, forwarded := range []string{
+		" --wasm",
+		" '--wasm'",
+		" '--wasm' '--web-port' '9999'",
+	} {
+		if s := webRunCommand(forwarded); strings.Contains(s, "Cross-Origin-Embedder-Policy") ||
+			strings.Contains(s, "Cross-Origin-Opener-Policy") {
+			t.Errorf("web run%s must not duplicate Flutter's COOP/COEP headers:\n%s", forwarded, s)
+		}
+	}
+	if s := webRunCommand(" '--web-port' '9999'"); !strings.Contains(s, "Cross-Origin-Embedder-Policy=require-corp") {
+		t.Errorf("DDC web run must still send the isolation headers:\n%s", s)
+	}
 	for name, s := range map[string]string{
 		"proto-go":   protoGoScript(),
 		"proto-dart": protoDartScript(),
