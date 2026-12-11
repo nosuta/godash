@@ -130,6 +130,13 @@ class _BackpressureTransformer<T> {
   StreamSubscription<T>? _sub;
   Timer? _flushTimer;
 
+  /// Credits drained since the last grant. Block backpressure grants producer
+  /// credits through a full control RPC on the web, so sending one per item
+  /// made a fast consumer issue an extra round trip per frame. Coalesce them
+  /// into one grant per event-loop turn instead.
+  int _creditDebt = 0;
+  Timer? _creditFlushTimer;
+
   Stream<T> get stream => _controller.stream;
 
   void _onListen() {
@@ -184,7 +191,12 @@ class _BackpressureTransformer<T> {
     }
     if (_policy.strategy == Backpressure.block) {
       if (drained > 0) {
-        _onDemand?.call(drained);
+        _creditDebt += drained;
+        // Flush at the end of the current event-loop turn: all drains caused
+        // by the same batch of source events become one credit grant, and a
+        // timer still fires when no further data arrives (so a producer that
+        // is waiting for credits cannot be starved).
+        _creditFlushTimer ??= Timer(Duration.zero, _flushCredits);
       }
       if ((_sub?.isPaused ?? false) && _pending.length < _policy.bufferSize) {
         _sub!.resume();
@@ -192,9 +204,23 @@ class _BackpressureTransformer<T> {
     }
   }
 
+  void _flushCredits() {
+    _creditFlushTimer = null;
+    final credits = _creditDebt;
+    _creditDebt = 0;
+    if (credits > 0) {
+      _onDemand?.call(credits);
+    }
+  }
+
   void _onDone() {
     _flushTimer?.cancel();
     _flushTimer = null;
+    // The stream is over: any unflushed credits would target a gate the worker
+    // is about to unregister, so drop them instead of sending a useless RPC.
+    _creditFlushTimer?.cancel();
+    _creditFlushTimer = null;
+    _creditDebt = 0;
     // Deliver whatever is still pending before closing.
     while (_pending.isNotEmpty) {
       _controller.add(_pending.removeFirst());
@@ -205,6 +231,9 @@ class _BackpressureTransformer<T> {
   Future<void> _onCancel() async {
     _flushTimer?.cancel();
     _flushTimer = null;
+    _creditFlushTimer?.cancel();
+    _creditFlushTimer = null;
+    _creditDebt = 0;
     await _sub?.cancel();
   }
 }

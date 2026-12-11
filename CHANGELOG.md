@@ -1,5 +1,9 @@
 ## Unreleased
 
+* `Backpressure.block` now coalesces the credits it grants to the Go producer
+  into one control RPC per event-loop turn. It previously sent a full unary
+  request (including a new `MessageChannel` on web) for every drained item,
+  which added a bridge round trip per streamed frame.
 * The opt-in SharedArrayBuffer stream reader now parses each frame before
   releasing its ring slot (`SharedRingReader.drainEach`). `readBytes` returns a
   view over shared memory on both web compilers, so the previous `drain()` could

@@ -101,6 +101,53 @@ void main() {
     await sub.cancel();
   });
 
+  test('block coalesces credits into one grant per event-loop turn', () async {
+    final source = StreamController<int>();
+    final got = <int>[];
+    final credits = <int>[];
+    final sub = applyBackpressure(
+      source.stream,
+      const BackpressurePolicy.block(bufferSize: 8),
+      onDemand: credits.add,
+    ).listen(got.add);
+    await pumpEventQueue();
+
+    for (var i = 0; i < 4; i++) {
+      source.add(i);
+    }
+    await pumpEventQueue();
+
+    expect(got, [0, 1, 2, 3]);
+    expect(
+      credits,
+      [4],
+      reason: 'a burst of drains becomes one control RPC, not four',
+    );
+
+    await source.close();
+    await sub.cancel();
+  });
+
+  test('block cancels a pending credit flush when the stream ends', () async {
+    final source = StreamController<int>();
+    final credits = <int>[];
+    final sub = applyBackpressure(
+      source.stream,
+      const BackpressurePolicy.block(bufferSize: 8),
+      onDemand: credits.add,
+    ).listen((_) {});
+    await pumpEventQueue();
+
+    source.add(1);
+    // Close before the zero-duration flush timer fires.
+    await source.close();
+    await pumpEventQueue();
+
+    expect(credits, isEmpty, reason: 'no credit for a gate that is gone');
+
+    await sub.cancel();
+  });
+
   test('batch flushes when batchMaxSize is reached', () async {
     final source = StreamController<int>();
     final got = <int>[];
