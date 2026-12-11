@@ -135,5 +135,7 @@ func (r *sharedRing) write(port int64, message []byte) bool {
 // postSignal wakes the consumer without transferring any payload bytes. The
 // number is the request port, which selects the stream's ring on the Dart side.
 func postSignal(port int64) {
-	js.Global().Call("postMessage", js.ValueOf(port))
+	// float64 keeps TinyGo's ValueOf surface minimal; request ports are small
+	// integers, far below the 2^53 exact-integer range of a JS number.
+	js.Global().Call("postMessage", js.ValueOf(float64(port)))
 }
