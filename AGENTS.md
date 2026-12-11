@@ -253,7 +253,10 @@ output. `cmd/godash/wiring_gen_test.go` covers the wiring renderers.
   separate packages so the browser harness gives each its own worker (see
   `sqlite/webtest/`). Failed SQL must be returned as an error: go-wasmsqlite
   v0.5.0 catches the JS exception with a `Function`-based helper because
-  `recover()` does not run under TinyGo `-panic=trap`.
+  `recover()` does not run under TinyGo `-panic:trap`. `worker.js` installs a
+  lazy `sqlite3InitModule` that imports `sqlite3.js` on the first DB open, so
+  startup does not parse the ~420 KB script; a failed import is a normal Go
+  error rather than a dead worker.
 - The embedded project scaffold lives in `cmd/godash/assets/_template/`. Its
   `go` tree is stored as `_go/` with `go.mod.tmpl` because `go:embed` drops any
   directory containing a nested `go.mod`, and `_`-prefixed dirs are ignored by

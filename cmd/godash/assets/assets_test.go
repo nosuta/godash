@@ -175,6 +175,26 @@ func TestExtractWebStampsHostFiles(t *testing.T) {
 	}
 }
 
+// TestWorkerLazyLoadsSqlite guards the on-demand sqlite3.js loader: worker
+// startup must not import the ~420 KB script, but the installed
+// sqlite3InitModule must import it once and forward to the real function.
+func TestWorkerLazyLoadsSqlite(t *testing.T) {
+	worker := string(mustRead(t, filepath.Join("web", "worker.js")))
+	for _, want := range []string{
+		"function lazySqlite3InitModule",
+		`importScripts(baseUrl + "sqlite3.js" + self.location.search)`,
+		"globalThis.sqlite3InitModuleState = { sqlite3Dir: baseUrl }",
+		"sqlite3.js loaded on demand",
+	} {
+		if !strings.Contains(worker, want) {
+			t.Errorf("worker.js must lazy-load sqlite3.js (missing %q)", want)
+		}
+	}
+	if strings.Contains(worker, `console.log("sqlite3.js loaded")`) {
+		t.Error("worker startup must not import sqlite3.js eagerly")
+	}
+}
+
 // TestExtractWebPreservesCustomisedFile simulates an older template (a stamp
 // that no longer matches) and checks that the project's file survives.
 func TestExtractWebPreservesCustomisedFile(t *testing.T) {

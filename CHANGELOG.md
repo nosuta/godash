@@ -1,5 +1,9 @@
 ## Unreleased
 
+* `worker.js` now lazy-loads `sqlite3.js` on the first database open instead of
+  importing it at worker startup. Apps that never open a database skip parsing
+  the ~420 KB script (and the `sqlite3.wasm` fetch); a load failure is returned
+  as a normal Go error instead of killing the worker.
 * The web bridge now routes every worker response over the worker's single
   global channel instead of creating a `MessageChannel` per request. A binary
   frame is `[int64 little-endian port][Response]`; a bare number is a

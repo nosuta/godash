@@ -73,9 +73,39 @@ function reportFatal(kind, detail) {
 
 const baseUrl = self.location.href.substring(0, self.location.href.lastIndexOf('/') + 1);
 
-globalThis.sqlite3InitModuleState = {
-    sqlite3Dir: baseUrl
-};
+// sqlite3.js is only needed once the app opens a database. Install a one-shot
+// loader as sqlite3InitModule so go-wasmsqlite's first call imports it on
+// demand; sqlite3.js then replaces the loader with the real function. Keeping
+// the import out of worker startup avoids parsing ~420 KB of JS (and fetching
+// sqlite3.wasm) for apps that never open a DB. A failed load surfaces as a
+// normal Go error instead of killing the worker.
+(function installLazySqlite3() {
+    if (typeof globalThis.sqlite3InitModule === "function") {
+        return;
+    }
+    let loaded = false;
+    globalThis.sqlite3InitModule = function lazySqlite3InitModule(...args) {
+        if (!loaded) {
+            loaded = true;
+            globalThis.sqlite3InitModuleState = { sqlite3Dir: baseUrl };
+            try {
+                importScripts(baseUrl + "sqlite3.js" + self.location.search);
+            } catch (e) {
+                loaded = false;
+                console.error("Failed to load sqlite3.js:", e);
+                throw new Error(
+                    "sqlite3.js load failed: " + (e && e.message ? e.message : e)
+                );
+            }
+            console.log("sqlite3.js loaded on demand");
+        }
+        const init = globalThis.sqlite3InitModule;
+        if (typeof init !== "function" || init === lazySqlite3InitModule) {
+            throw new Error("sqlite3InitModule is unavailable after loading sqlite3.js");
+        }
+        return init.apply(this, args);
+    };
+})();
 
 try {
     importScripts(baseUrl + "wasm_exec.js" + self.location.search);
@@ -83,15 +113,6 @@ try {
 } catch (e) {
     console.error("Failed to load wasm_exec.js:", e);
     reportFatal("wasm_exec.js", e && e.message);
-    postMessage(undefined);
-}
-
-try {
-    importScripts(baseUrl + "sqlite3.js" + self.location.search);
-    console.log("sqlite3.js loaded");
-} catch (e) {
-    console.error("Failed to load sqlite3.js:", e);
-    reportFatal("sqlite3.js", e && e.message);
     postMessage(undefined);
 }
 

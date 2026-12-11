@@ -253,7 +253,9 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
       measurable (`--count 200 --slots 64`).
 - [x] Startup: a single-part worker build now keeps `worker.wasm` and
       stream-compiles it (`instantiateStreaming`) instead of fetching one part
-      and concatenating it into a copy.
+      and concatenating it into a copy. `worker.js` also lazy-loads
+      `sqlite3.js` on the first DB open, so apps without a database skip the
+      script parse and the `sqlite3.wasm` fetch at startup.
 - [x] Rejected: caching `Atomics` functions and lazily caching one
       `Uint8Array` per ring slot. The isolated ring write dropped from ~4.5 µs
       to ~2.0 µs, but end-to-end long SAB streams regressed (~1.16 ms →

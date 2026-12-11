@@ -52,6 +52,7 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 | SQLite driver pin | `sqlite/sqlite_dep_test.go` | `go-wasmsqlite >= v0.5.0` (no `recover()`-based error handling that traps the TinyGo `-panic=trap` worker) | good |
 | SQLite (web error contract) | `sqlite/webtest/sqlite_js_test.go` | failed statement returns an error (missing table, UNIQUE, stray ROLLBACK) and the connection survives; browser harness | good (needs harness) |
 | Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, framed global responses (port header), webPusher | good (needs harness) |
+| Web worker bootstrap | `cmd/godash/assets/assets_test.go` | host-file stamps, lazy `sqlite3.js` loader (no eager import) | good |
 | Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback, framed frames, port-carrying signals | good (needs harness) |
 | Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains, `drainEach` parse-before-consume, `drain` copies | good |
 | Dart response framing | `test/bridge/response_frame_test.dart` | port + Response decode, port 0, short-frame rejection | good |
