@@ -71,8 +71,15 @@ func onMessage(global js.Value, args []js.Value) any {
 			postError(messagePort, err)
 			return
 		}
-		for resp := range rpc.RPC().Call(ctx, &req) {
-			sink.send(resp)
+		// CallSink reuses one marshal buffer across the responses of this
+		// request. sink.send copies the bytes (ring write or transferable
+		// envelope) before returning, so the buffer is safe to overwrite on the
+		// next frame.
+		if err := rpc.RPC().CallSink(ctx, &req, func(b []byte) error {
+			sink.send(b)
+			return nil
+		}); err != nil {
+			slog.Warn("web worker request failed", "port", req.Port, "error", err)
 		}
 		sink.done()
 	}()

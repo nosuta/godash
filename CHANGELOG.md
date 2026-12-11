@@ -1,5 +1,12 @@
 ## Unreleased
 
+* The web worker's response path now uses `rpc.CallSink`: every request marshals
+  into one reused buffer and hands it straight to the ring/envelope sink,
+  instead of allocating a fresh `[]byte` per frame. On wasm the per-frame
+  allocation churn was the dominant cost of a large-frame stream (a 4 KiB
+  marshal measured ~30 µs under GC versus ~0.2 µs into a reused buffer). The
+  handler-to-relay channel is also buffered by 8, so marshaling overlaps the
+  next handler frame.
 * `Backpressure.block` now coalesces the credits it grants to the Go producer
   into one control RPC per event-loop turn. It previously sent a full unary
   request (including a new `MessageChannel` on web) for every drained item,

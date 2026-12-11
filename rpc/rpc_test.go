@@ -313,6 +313,78 @@ func TestCallRPCStreamOrdering(t *testing.T) {
 	}
 }
 
+// TestCallSinkStreamOrdering verifies the synchronous sink path: every frame is
+// delivered in order, and a sink that copies before returning is unaffected by
+// dispatch reusing its marshal buffer.
+func TestCallSinkStreamOrdering(t *testing.T) {
+	resetForTest(t)
+	const n = 8
+	SetHandleRPC(func(ctx context.Context, req *pb.RpcRequest, ch chan<- *pb.Response) {
+		for i := 0; i < n; i++ {
+			ch <- &pb.Response{
+				Responses: &pb.Response_RpcResponse{
+					RpcResponse: &pb.RpcResponse{Payload: []byte{byte(i)}},
+				},
+			}
+		}
+	})
+	var got [][]byte
+	err := RPC().CallSink(context.Background(), &pb.Request{
+		Port:     9,
+		Requests: &pb.Request_RpcRequest{RpcRequest: &pb.RpcRequest{Path: "/stream"}},
+	}, func(b []byte) error {
+		cp := make([]byte, len(b))
+		copy(cp, b)
+		got = append(got, cp)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("CallSink failed: %v", err)
+	}
+	if len(got) != n {
+		t.Fatalf("expected %d responses, got %d", n, len(got))
+	}
+	for i, b := range got {
+		resp := parseResponse(t, b)
+		if resp.GetRpcResponse() == nil {
+			t.Fatalf("response %d is not RpcResponse: %+v", i, resp)
+		}
+		if got := resp.GetRpcResponse().GetPayload(); len(got) != 1 || got[0] != byte(i) {
+			t.Fatalf("response %d out of order: %v", i, got)
+		}
+	}
+}
+
+// TestCallSinkPropagatesSinkError verifies that a failing sink stops the relay
+// and returns its error instead of blocking on the handler's channel.
+func TestCallSinkPropagatesSinkError(t *testing.T) {
+	resetForTest(t)
+	SetHandleRPC(func(ctx context.Context, req *pb.RpcRequest, ch chan<- *pb.Response) {
+		for i := 0; i < 8; i++ {
+			ch <- &pb.Response{
+				Responses: &pb.Response_RpcResponse{
+					RpcResponse: &pb.RpcResponse{Payload: []byte{byte(i)}},
+				},
+			}
+		}
+	})
+	want := errors.New("sink failed")
+	calls := 0
+	err := RPC().CallSink(context.Background(), &pb.Request{
+		Port:     10,
+		Requests: &pb.Request_RpcRequest{RpcRequest: &pb.RpcRequest{Path: "/stream"}},
+	}, func(b []byte) error {
+		calls++
+		return want
+	})
+	if !errors.Is(err, want) {
+		t.Fatalf("expected sink error, got %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected one sink call, got %d", calls)
+	}
+}
+
 // TestCallStreamingPathIgnoresUnaryDeadline verifies that a registered
 // streaming path is not cancelled by the caller's short unary deadline, while
 // an unregistered path still is (GUI-34). Without the exemption a long-lived
