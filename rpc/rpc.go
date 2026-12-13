@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nosuta/godash/v2/pb"
@@ -236,6 +237,11 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 		base = context.WithoutCancel(ctx)
 	}
 	kind, path := requestMeta(req)
+	// Long-lived streams would pin the label on their own path, so only
+	// request/response work is attributed.
+	if !IsStreamingPath(path) {
+		observeRequest(kind, path)
+	}
 	info := inflightRequest{kind: kind, path: path, start: time.Now()}
 	r.mu.Lock()
 	ctx, r.cancels[req.Port] = context.WithCancel(base)
@@ -346,6 +352,27 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 		sendErr(err, 500)
 	}
 	return nil
+}
+
+// requestObserver is an optional hook a frontend installs to attribute work to
+// the request being dispatched. Web heap diagnostics use it to label a memory
+// peak with the RPC path that was active. It must never block.
+var requestObserver atomic.Pointer[func(kind, path string)]
+
+// SetRequestObserver installs a callback run at the start of dispatch for every
+// request. Passing nil removes it.
+func SetRequestObserver(fn func(kind, path string)) {
+	if fn == nil {
+		requestObserver.Store(nil)
+		return
+	}
+	requestObserver.Store(&fn)
+}
+
+func observeRequest(kind, path string) {
+	if fn := requestObserver.Load(); fn != nil {
+		(*fn)(kind, path)
+	}
 }
 
 // requestMeta labels a request for the completion timing log and the slow-RPC
