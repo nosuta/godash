@@ -38,7 +38,7 @@ func FetchLimit(ctx context.Context, url string, maxBytes int64) ([]byte, error)
 	if maxBytes > 0 {
 		body = io.LimitReader(resp.Body, maxBytes+1)
 	}
-	data, err := io.ReadAll(body)
+	data, err := readAllSize(body, resp.ContentLength)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +46,68 @@ func FetchLimit(ctx context.Context, url string, maxBytes int64) ([]byte, error)
 		return nil, fmt.Errorf("fetch: body exceeds %d bytes", maxBytes)
 	}
 	return data, nil
+}
+
+// fetchSizeHintMax caps how much a Content-Length hint may preallocate. A
+// hostile or wrong hint must not make the caller reserve a huge buffer.
+const fetchSizeHintMax = 64 << 20
+
+// readAllSize reads body, preallocating one buffer when the response declared a
+// plausible length. io.ReadAll's doubling growth copies a multi-MiB body
+// several times, which raises the Web worker's wasm high-water mark (it never
+// shrinks); an exact-size read allocates once.
+func readAllSize(body io.Reader, size int64) ([]byte, error) {
+	if size <= 0 || size > fetchSizeHintMax {
+		return io.ReadAll(body)
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(size))
+	if _, err := buf.ReadFrom(body); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FetchStream performs a GET and calls write for each chunk of the response
+// body, stopping at maxBytes. Unlike Fetch/FetchLimit it never materializes the
+// body, so a caller can forward a large download to a sink (for example a Web
+// Blob) with a fixed-size Go buffer.
+func FetchStream(ctx context.Context, url string, maxBytes int64, write func([]byte) error) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 && resp.StatusCode != 204 {
+		return fmt.Errorf("fetch failed: %d", resp.StatusCode)
+	}
+	if maxBytes > 0 && resp.ContentLength > maxBytes {
+		return fmt.Errorf("fetch: body is %d bytes, limit %d", resp.ContentLength, maxBytes)
+	}
+	buf := make([]byte, 64<<10)
+	var total int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			total += int64(n)
+			if maxBytes > 0 && total > maxBytes {
+				return fmt.Errorf("fetch: body exceeds %d bytes", maxBytes)
+			}
+			if err := write(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
 }
 
 // maxPutResponseBytes bounds the response body an upload reads back. Blossom

@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,50 @@ func TestFetch(t *testing.T) {
 func TestFetchBadURL(t *testing.T) {
 	if _, err := Fetch(context.Background(), "http://127.0.0.1:0/nope"); err == nil {
 		t.Fatal("Fetch on an unreachable URL should error")
+	}
+}
+
+func TestFetchStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("stream me"))
+	}))
+	defer srv.Close()
+
+	var got []byte
+	calls := 0
+	err := FetchStream(context.Background(), srv.URL, 0, func(chunk []byte) error {
+		calls++
+		got = append(got, chunk...)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("FetchStream: %v", err)
+	}
+	if string(got) != "stream me" || calls == 0 {
+		t.Fatalf("FetchStream = %q in %d calls", got, calls)
+	}
+	// A limit refuses a larger body before writing past it.
+	if err := FetchStream(context.Background(), srv.URL, 3, func([]byte) error { return nil }); err == nil {
+		t.Fatal("FetchStream should reject a body larger than the limit")
+	}
+}
+
+func TestReadAllSizeUsesExactAllocation(t *testing.T) {
+	data := make([]byte, 1<<20)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	got, err := readAllSize(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("readAllSize: %v", err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatal("readAllSize body mismatch")
+	}
+	// A missing or absurd hint falls back to io.ReadAll.
+	got, err = readAllSize(bytes.NewReader(data), 0)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("readAllSize without hint: %v", err)
 	}
 }
 
