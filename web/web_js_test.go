@@ -134,6 +134,36 @@ func TestOnMessageBadProtobuf(t *testing.T) {
 	}
 }
 
+// A request whose port is readable but whose body is corrupt must fail only
+// that call: port 0 would reach the bridge's global (fatal) error path and fail
+// every in-flight request.
+func TestOnMessageCorruptRequestKeepsPort(t *testing.T) {
+	resetWebHandlers(t)
+	ch := make(chan []byte, 16)
+	defer capturePostMessage(ch, nil)()
+
+	// field 5 (port) varint 301, then field 2 length-delimited claiming 8 bytes
+	// with no payload.
+	postRequest(t, []byte{0x28, 0xAD, 0x02, 0x12, 0x08})
+
+	port, resp := recvFramed(t, ch)
+	if port != 301 {
+		t.Fatalf("parse error frame has port %d, want 301", port)
+	}
+	if resp.GetError() == nil {
+		t.Fatalf("expected error response, got %+v", resp)
+	}
+
+	// The call must also be closed: dispatch (and its sink.done()) was skipped.
+	port, done := recvFramed(t, ch)
+	if port != 301 {
+		t.Fatalf("done frame has port %d, want 301", port)
+	}
+	if done.GetDone() == nil {
+		t.Fatalf("expected done after the error, got %+v", done)
+	}
+}
+
 func TestOnMessageRPCEcho(t *testing.T) {
 	resetWebHandlers(t)
 	rpc.SetHandleRPC(func(ctx context.Context, req *pb.RpcRequest, ch chan<- *pb.Response) {

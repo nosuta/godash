@@ -69,6 +69,19 @@ func onMessage(global js.Value, args []js.Value) any {
 		defer cancel()
 		req := pb.Request{}
 		if err := req.UnmarshalVT(message); err != nil {
+			// The bridge is waiting on this request's port. Attribute the
+			// failure to that call when the port is still readable, so one
+			// corrupt frame does not fail every in-flight request through the
+			// bridge's global (fatal) error path.
+			if port, ok := peekPort(message); ok {
+				slog.Warn("web worker request failed to decode", "port", port, "error", err)
+				postError(port, err)
+				// Close the call as well: dispatch (and its sink.done()) is
+				// skipped here, so a stream would otherwise wait forever for a
+				// Done that never arrives.
+				postDone(port)
+				return
+			}
 			// Port 0 tells the bridge this is a global/fatal error.
 			postError(0, err)
 			return

@@ -36,6 +36,12 @@ abstract interface class SharedRingMemory {
 /// Reads framed responses published by the Go worker into a
 /// single-producer/single-consumer shared ring.
 ///
+/// A slot holds the same framed bytes the envelope path posts:
+/// `[int64 LE port][Response]` (see `rpc.CallSink` and [decodeResponseFrame] in
+/// `response_frame.dart`). The header is not stripped here, so callers must
+/// decode a drained frame with `decodeResponseFrame` instead of parsing it as a
+/// bare `Response`.
+///
 /// The producer (Go) owns the write cursor and the consumer (Dart) owns the
 /// read cursor, so the only shared state is the atomic frame count. Frames too
 /// large for a slot, and frames published while the ring is full, fall back to

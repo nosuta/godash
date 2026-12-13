@@ -440,12 +440,21 @@ class Bridge extends ChangeNotifier {
     if (ring == null) {
       return;
     }
-    // The frame is a view over the SharedArrayBuffer, so parse it before the
-    // reader releases its slot (see SharedRingReader.drainEach).
-    ring.drainEach(
-      (frame) =>
-          _handleStreamResponse(port, state, Response.fromBuffer(frame)),
-    );
+    // The ring carries the same framed bytes as the envelope
+    // (`[int64 LE port][Response]`, see rpc.CallSink), so the header must be
+    // stripped before decoding. The frame is a view over the
+    // SharedArrayBuffer, so parse it before the reader releases its slot (see
+    // SharedRingReader.drainEach).
+    ring.drainEach((frame) {
+      try {
+        final (_, response) = decodeResponseFrame(frame);
+        _handleStreamResponse(port, state, response);
+      } catch (error) {
+        // Malformed framing or protobuf: fail loudly like the envelope path,
+        // so a broken worker does not leave the stream silently open.
+        _markFatal('bad response frame: $error');
+      }
+    });
   }
 
   void _startInit() {

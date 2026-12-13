@@ -1,3 +1,19 @@
+## 2.9.6
+
+* Fix: the SharedArrayBuffer ring delivered its frames undecoded. Since the
+  global response channel, a ring slot holds the same `[int64 LE port][Response]`
+  frame the envelope carries, but the bridge still parsed the slot as a bare
+  `Response`, so the 8-byte header decoded as an invalid protobuf tag and every
+  streamed frame was dropped (streams stalled and reloads followed). The ring
+  path now strips the header with `decodeResponseFrame`, like the envelope path.
+
+* Fix: a request the worker cannot decode no longer fails every in-flight
+  call. Since the global response channel, such a request reported on port 0,
+  which the bridge treats as worker death. The worker now recovers the request
+  port from the raw bytes (`peekPort`), answers that port with the error plus a
+  Done (so a stream also closes), and keeps the port 0 report for a frame it
+  cannot attribute at all.
+
 ## 2.9.5
 
 * `godash web run --wasm` no longer adds godash's COOP/COEP `--web-header`
