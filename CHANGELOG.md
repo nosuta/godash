@@ -1,3 +1,15 @@
+## 2.9.9
+
+* Web memory: `rpc.SetRequestObserver` lets a frontend label dispatch by RPC
+  path, so a worker heap high-water mark can be attributed to the operation
+  that caused it.
+* `fetch.FetchLimit` preallocates from `Content-Length` instead of growing with
+  `io.ReadAll`, and the new `fetch.FetchStream` forwards body chunks to a
+  callback so a large download can be written to a sink (such as a Web Blob)
+  with a fixed-size buffer.
+* Web SQLite uses go-wasmsqlite v0.5.2, whose rows stream one at a time instead
+  of materializing the whole result set, halving a query's peak memory.
+
 ## 2.9.8
 
 * Fix: deployments showed `latest` instead of the app version.
