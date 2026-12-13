@@ -16,9 +16,8 @@ import 'package:godash/bridge/shared_ring.dart';
 import 'package:godash/bridge/shared_ring_web.dart';
 
 /// Prefix the web worker's bootstrap (worker.js) uses to report a fatal worker
-/// condition on the global postMessage channel. A release worker builds with
-/// TinyGo -panic=trap, whose wasm target cannot recover a panic or a
-/// syscall/js exception, so the Go program can stop without answering another
+/// condition on the global postMessage channel. An unrecovered panic or a
+/// throwing syscall/js call stops the Go program without answering another
 /// RPC. The report turns that silent death into [Bridge.fatal] plus failed
 /// in-flight requests, so the frontend can prompt a reload instead of hanging.
 const _kWorkerFatalPrefix = '__godash_worker_fatal__ ';

@@ -114,7 +114,7 @@ func runWeb(args []string) {
 		licensesLine, cleanupLicenses := licensesTplExport()
 		defer cleanupLicenses()
 		// Proto + wiring are already done by runProtoAndWiring; webBuildShell
-		// adds the sqlite assets, the TinyGo worker, licenses and the bundle.
+		// adds the sqlite assets, the wasm worker, licenses and the bundle.
 		script := envShell(env) + "\n" + licensesLine + webBuildShell(forwarded)
 		if err := runShellTask("Build for web", env.Root, script); err != nil {
 			os.Exit(1)

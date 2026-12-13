@@ -5,7 +5,7 @@
 Incorporate the strengths of [nitro_ecosystem](../../Shreemanarjun/nitro_ecosystem) into the
 godash FFI / Web-Worker bridge — **zero-copy buffers** and **minimal call latency** — while:
 
-- keeping **Web support** (Go/TinyGo WASM worker, same envelope, same Dart API),
+- keeping **Web support** (Go WASM worker, same envelope, same Dart API),
 - keeping **DB support** (`sqlite/` abstraction untouched),
 - keeping the existing protobuf envelope wire format (backward compatible).
 
@@ -225,8 +225,8 @@ cross-origin isolation headers. Opt-in only.
 - [x] Benchmark: the web driver now serves COOP/COEP and gains
       `--mode stream|sab`; SAB is ~14–18% faster per 4-frame stream
       (`benchmark/RESULTS.md` "P6").
-- [x] TinyGo compatible: the ring only uses `syscall/js` APIs TinyGo supports;
-      verified with a `-panic=trap -opt=2` benchmark worker (ring used, zero
+- [x] Standard Go wasm: the ring only uses `syscall/js` APIs available under
+      `GOOS=js`; verified with the release benchmark worker (ring used, zero
       fallbacks, ~12% faster streams than the envelope).
 
 ### P7 — Web worker response hot path (follow-up)
@@ -289,7 +289,7 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
 | Ownership bugs (use-after-free, leaks) under cancel/timeout | P0 tests incl. cancel/timeout paths; P4 releases the request buffer immediately after the synchronous export, so cancel/timeout cannot leak it |
 | Sync path (P2) blocks platform thread on slow handlers | **Resolved (2.4.3):** P2 removed; all unary is async. Do not add a synchronous unary path back |
 | P3 codegen complexity (two protoc plugins) | Mixed-mode fallback; ship per-service incrementally |
-| TinyGo wasm constraints | P3 typed exports are native-only; P6's ring uses only `syscall/js` APIs TinyGo supports (verified by a CI build) |
+| wasm constraints | P3 typed exports are native-only; P6's ring uses only `syscall/js` APIs available under `GOOS=js` (verified by a CI build) |
 | GC retention gotcha on web transfers (documented in `bridge_web.dart`) | Kept and documented (P4 evaluation); P6 references the `SharedArrayBuffer` (never transfers it) and falls back to the envelope on overflow |
 
 ## Status

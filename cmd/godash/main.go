@@ -186,7 +186,7 @@ the project is a git repository.`,
 	},
 	"doctor": {
 		summary: "Check required tools",
-		body: `Verifies that go, flutter, dart, git, protoc, npm, perl, tinygo and
-Chrome are installed.`,
+		body: `Verifies that go, flutter, dart, git, protoc, npm, perl and Chrome
+are installed.`,
 	},
 }

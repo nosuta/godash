@@ -1,3 +1,14 @@
+## 2.9.7
+
+* Web builds no longer support TinyGo. Standard Go has been the release worker
+  compiler since 2.9.0 and works, so the TinyGo path is removed: the
+  `GODASH_WEB_TINYGO=1` switch and its build scripts, the `tinygo` requirement
+  in `godash doctor`, and the TinyGo-only `fetch` implementation
+  (`fetch_tinygo.go`, selected by the `tinygo` build tag). `fetch` now always
+  uses `net/http`, whose js/wasm transport the release worker already used.
+* CI drops the TinyGo job and builds the release web worker with the standard
+  Go toolchain instead.
+
 ## 2.9.6
 
 * Fix: the SharedArrayBuffer ring delivered its frames undecoded. Since the

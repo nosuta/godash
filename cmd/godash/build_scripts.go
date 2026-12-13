@@ -27,7 +27,7 @@ go build -C go -o "$GOPATH_BIN/protoc-gen-go-godash" github.com/nosuta/godash/v2
 rm -rf go/pb/*
 mkdir -p go/pb
 
-# 1. Generate standard Go protobuf (for non-TinyGo)
+# 1. Generate standard Go protobuf (native and the js/wasm worker)
 protoc -I=proto -I="$GODASH_MODULE_DIR/proto" \
   --plugin protoc-gen-go="$GOPATH_BIN/protoc-gen-go" \
   --go_out=go --go_opt=module="$GO_MODULE" proto/*.proto
@@ -47,7 +47,7 @@ done
 mkdir -p go/pb/tmp_std
 mv go/pb/*.pb.go go/pb/tmp_std/
 
-# 4. Generate Lite Go protobuf (for TinyGo) and godash protobuf
+# 4. Generate Lite Go protobuf (for js) and godash protobuf
 protoc -I=proto -I="$GODASH_MODULE_DIR/proto" \
   --plugin protoc-gen-go-lite="$GOPATH_BIN/protoc-gen-go-lite" \
   --plugin protoc-gen-go-godash="$GOPATH_BIN/protoc-gen-go-godash" \
@@ -200,7 +200,7 @@ func flutterWebBuild(forwarded string) string {
 // required build flags come last so they win over a conflicting user flag.
 func webBuildShell(forwarded string) string {
 	return ensureSqliteWebAssetsScript() + "\n" +
-		wasmReleaseScript() + "\n" +
+		wasmStdScript() + "\n" +
 		applyGoLicensesScript() + "\n" +
 		flutterWebBuild(forwarded)
 }
@@ -294,24 +294,16 @@ xcodebuild -create-xcframework \
 }
 
 // wasmExecScript copies the standard Go wasm_exec.js into web/. The grep guards
-// against a stale TinyGo glue file: the standard worker imports
-// gojs.runtime.scheduleTimeoutEvent, which TinyGo's wasm_exec.js lacks.
+// against a stale or vendored glue file: the worker imports
+// gojs.runtime.scheduleTimeoutEvent, which an older glue may lack.
 func wasmExecScript() string {
 	return `cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/ && grep -q "runtime.scheduleTimeoutEvent" web/wasm_exec.js`
 }
 
-// wasmExecTinyGoScript copies the wasm_exec.js from the TinyGo toolchain that
-// compiles the worker. TinyGo's runtime imports change between releases (0.45
-// added gojs.runtime.walltime), so a vendored copy drifts and the worker fails
-// to instantiate after a toolchain bump.
-func wasmExecTinyGoScript() string {
-	return `cp "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" web/wasm_exec.js`
-}
-
 // wasmFullScript builds the WASM worker using the standard Go compiler. The
 // `debug` tag selects the debug main variant (slog.LevelDebug), so `godash web
-// run` keeps the verbose per-RPC logs while the TinyGo release build stays at
-// INFO and the noisy ones (now Debug) are suppressed.
+// run` keeps the verbose per-RPC logs while the release build stays at INFO and
+// the noisy ones (now Debug) are suppressed.
 func wasmFullScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker.wasm
@@ -340,36 +332,13 @@ fi
 `
 }
 
-// wasmTinyGoScript builds the WASM worker using TinyGo. The precise GC matters
-// on Web: TinyGo's default conservative collector can keep unreachable objects
-// alive through stale stack words, and the wasm linear heap never shrinks. A
-// long-lived worker could then double its heap to 1.5 GiB even though the live
-// set was a few hundred MiB.
-func wasmTinyGoScript() string {
-	return wasmExecTinyGoScript() + "\n" + `go mod -C go download
-GOOS=js GOARCH=wasm tinygo build -C go -no-debug -panic=trap -opt=2 -gc=precise -o ../web/worker.wasm
-` + splitWasmScript() + updateGoBuildVersionScript()
-}
-
 // wasmStdScript builds the release worker with the standard Go toolchain. Its
-// heap grows by the GC goal instead of TinyGo's fixed "keep half the wasm heap
-// free, then double" policy, and runtime/debug.SetMemoryLimit is honoured. The
-// binary is larger (~34 MB vs ~18 MB) but the heap is far more predictable.
+// heap grows by the GC goal and runtime/debug.SetMemoryLimit is honoured, which
+// keeps a long-lived worker's wasm memory bounded.
 func wasmStdScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
 GOOS=js GOARCH=wasm go build -C go -ldflags='-w -s' -o ../web/worker.wasm
 ` + splitWasmScript() + updateGoBuildVersionScript()
-}
-
-// wasmReleaseScript selects the release worker compiler. Standard Go is the
-// default; GODASH_WEB_TINYGO=1 keeps the smaller TinyGo worker.
-func wasmReleaseScript() string {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("GODASH_WEB_TINYGO"))) {
-	case "1", "true", "yes", "on":
-		return wasmTinyGoScript()
-	default:
-		return wasmStdScript()
-	}
 }
 
 // updateGoBuildVersionScript regenerates lib/version/version.dart using

@@ -77,7 +77,7 @@ class Bridge extends ChangeNotifier {
 
   /// True once the native bridge has failed unrecoverably. Present for parity
   /// with the web bridge so the app can consult it on every platform; a native
-  /// engine never dies the way a TinyGo web worker does, so it stays false
+  /// engine never dies the way a web worker can, so it stays false
   /// except after an explicit init failure.
   bool get fatal => _fatal;
 

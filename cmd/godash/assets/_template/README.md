@@ -1,6 +1,6 @@
 # godash starter
 
-A minimal Flutter + Go/TinyGo project template powered by [godash](https://github.com/nosuta/godash).
+A minimal Flutter + Go project template powered by [godash](https://github.com/nosuta/godash).
 
 ## What is included
 
@@ -77,7 +77,7 @@ Run `godash help` (or `godash help <subcommand>`) for the full reference.
 
 The template does NOT vendor any godash source. Instead:
 
-- `pubspec.yaml` depends on `godash: ^2.9.6` (from pub.dev) and on
+- `pubspec.yaml` depends on `godash: ^2.9.7` (from pub.dev) and on
   `native_internal: path: .godash/native_internal` (materialised by the CLI).
 - `go.mod` requires `github.com/nosuta/godash/v2` with no `replace`; the
   module resolves from the Go module cache.

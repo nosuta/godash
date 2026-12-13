@@ -180,8 +180,8 @@ func GodashHot_CalcService_Add(ctx context.Context, handler CalcRPCHandler, reqP
 }
 
 // TestRenderMainJsVariantsComplementary guards the js build tags: a plain
-// `GOOS=js GOARCH=wasm go build` (no -tags) and a TinyGo build must each get
-// exactly one func main, otherwise the linker fails with
+// `GOOS=js GOARCH=wasm go build` (no -tags) and a `-tags debug` build must each
+// get exactly one func main, otherwise the linker fails with
 // "function main is undeclared in the main package".
 func TestRenderMainJsVariantsComplementary(t *testing.T) {
 	mod := moduleInfo{Name: "godash"}

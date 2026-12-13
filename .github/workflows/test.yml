@@ -98,23 +98,8 @@ jobs:
         run: GOOS=js GOARCH=wasm go test -exec /tmp/go_js_wasm_exec ./web ./sqlite ./sqlite/webtest
         env:
           WASM_NO_SANDBOX: "on"
-
-  tinygo:
-    name: TinyGo web worker build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.26"
-          cache-dependency-path: go.sum
-      - uses: acifani/setup-tinygo@v3
-        with:
-          tinygo-version: "0.42.0"
-      - name: Download modules
-        run: go mod download
-      - name: Build web worker (TinyGo)
-        run: GOOS=js GOARCH=wasm tinygo build -no-debug -panic=trap -opt=2 -o /tmp/worker_tinygo.wasm ./benchmark/web/worker
+      - name: Build release web worker
+        run: GOOS=js GOARCH=wasm go build -o /tmp/worker.wasm ./benchmark/web/worker
 
   dart:
     name: Dart (flutter analyze + test)

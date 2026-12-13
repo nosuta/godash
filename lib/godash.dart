@@ -1,4 +1,4 @@
-/// godash — Cross-platform bridge core for Flutter + Go/TinyGo.
+/// godash — Cross-platform bridge core for Flutter + Go.
 library;
 
 export 'bridge/bridge.dart';

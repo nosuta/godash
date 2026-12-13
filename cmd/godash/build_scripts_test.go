@@ -39,7 +39,6 @@ func TestScriptsHaveNoFfigenOrExportedHeader(t *testing.T) {
 		"web-run":        buildScriptWebRun(e),
 		"proto-go":       protoGoScript(),
 		"proto-dart":     protoDartScript(),
-		"tinygo":         wasmTinyGoScript(),
 		"licenses":       applyGoLicensesScript(),
 	}
 	for name, s := range scripts {
@@ -133,43 +132,49 @@ func TestWebScriptsProvideSqliteAssets(t *testing.T) {
 	}
 }
 
-// TestWebBuildUsesToolchainWasmExec guards the TinyGo glue contract: TinyGo's
-// runtime import set changes between releases (0.45 added runtime.walltime), so
-// the release build must copy the wasm_exec.js that ships with the compiling
-// toolchain instead of a vendored copy that silently drifts.
+// TestWebBuildUsesMatchingWasmExec guards the wasm glue contract: the release
+// and dev builds must copy the wasm_exec.js that ships with the Go toolchain
+// instead of a vendored copy that silently drifts.
 func TestWebBuildUsesMatchingWasmExec(t *testing.T) {
-	t.Setenv("GODASH_WEB_TINYGO", "")
 	e := sampleEnv()
 	for name, s := range map[string]string{
 		"web-build":       buildScriptWebBuild(e),
 		"web-build-shell": webBuildShell(""),
-		"std":             wasmStdScript(),
+		"release":         wasmStdScript(),
+		"full":            wasmFullScript(),
 	} {
 		if !strings.Contains(s, `$(go env GOROOT)/lib/wasm/wasm_exec.js`) {
 			t.Errorf("%s must copy wasm_exec.js from the Go toolchain:\n%s", name, s)
 		}
-	}
-	if s := wasmTinyGoScript(); !strings.Contains(s, `$(tinygo env TINYGOROOT)/targets/wasm_exec.js`) {
-		t.Errorf("tinygo worker must copy wasm_exec.js from the TinyGo toolchain:\n%s", s)
-	}
-	if strings.Contains(wasmStdScript(), "tinygo_wasm_exec.js") {
-		t.Error("std worker must not use a vendored wasm_exec.js")
+		if strings.Contains(s, "tinygo") {
+			t.Errorf("%s must not reference TinyGo:\n%s", name, s)
+		}
 	}
 }
 
-// TestWebReleaseCompilerSwitch guards the release compiler selection: standard
-// Go is the memory-predictable default and TinyGo remains an opt-in.
-func TestWebReleaseCompilerSwitch(t *testing.T) {
-	t.Setenv("GODASH_WEB_TINYGO", "")
-	if s := wasmReleaseScript(); !strings.Contains(s, "GOOS=js GOARCH=wasm go build") {
-		t.Errorf("default release worker must use standard Go:\n%s", s)
+// TestWebBuildUsesStandardGo guards the release worker compiler: standard Go is
+// the only supported toolchain, so no web build script may invoke TinyGo.
+func TestWebBuildUsesStandardGo(t *testing.T) {
+	e := sampleEnv()
+	for name, s := range map[string]string{
+		"web-build":       buildScriptWebBuild(e),
+		"web-build-shell": webBuildShell(""),
+		"web-run":         buildScriptWebRun(e),
+		"web-run-shell":   webRunShell(""),
+		"release":         wasmStdScript(),
+		"full":            wasmFullScript(),
+	} {
+		if strings.Contains(s, "tinygo") {
+			t.Errorf("%s must not reference TinyGo:\n%s", name, s)
+		}
 	}
-	t.Setenv("GODASH_WEB_TINYGO", "1")
-	if s := wasmReleaseScript(); !strings.Contains(s, "tinygo build") {
-		t.Errorf("GODASH_WEB_TINYGO=1 must select TinyGo:\n%s", s)
-	}
-	if s := wasmTinyGoScript(); !strings.Contains(s, "-gc=precise") {
-		t.Errorf("TinyGo worker must use the precise GC:\n%s", s)
+	for name, s := range map[string]string{
+		"web-build-shell": webBuildShell(""),
+		"release":         wasmStdScript(),
+	} {
+		if !strings.Contains(s, "GOOS=js GOARCH=wasm go build") {
+			t.Errorf("%s must build the release worker with standard Go:\n%s", name, s)
+		}
 	}
 }
 
@@ -177,9 +182,8 @@ func TestWebReleaseCompilerSwitch(t *testing.T) {
 // release/debug worker build writes chunked parts and a manifest.
 func TestWebBuildSplitsWasm(t *testing.T) {
 	for name, s := range map[string]string{
-		"std":    wasmStdScript(),
-		"tinygo": wasmTinyGoScript(),
-		"full":   wasmFullScript(),
+		"release": wasmStdScript(),
+		"full":    wasmFullScript(),
 	} {
 		if !strings.Contains(s, "web/worker.wasm.parts") {
 			t.Errorf("%s must write a worker.wasm.parts manifest:\n%s", name, s)

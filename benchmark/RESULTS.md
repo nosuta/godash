@@ -33,8 +33,8 @@ Unit: microseconds per round trip (n=5000 after 200 warmup).
 ## Web (Go wasm worker, Chrome, postMessage envelope)
 
 Unit: milliseconds per round trip (n=2000 after 200 warmup). Standard Go
-wasm (not TinyGo); production release builds use TinyGo, so absolute numbers
-differ — treat these as a Go-wasm baseline.
+wasm, which the release worker also uses, so these are representative absolute
+numbers.
 
 | metric | value |
 |---|---|
@@ -203,7 +203,7 @@ wire-format change. The Go worker's write path is covered by
 `web/web_sab_test.go`.
 
 Machine: macOS (darwin/arm64, Apple Silicon), Go 1.27, Chrome headless;
-Go wasm worker (not TinyGo). 4 frames per stream, 64 B payload, n=1000 after
+Go wasm worker. 4 frames per stream, 64 B payload, n=1000 after
 100 warmup. Same session A/B.
 
 | path | min | p50 | p90 | p99 | mean |
@@ -231,11 +231,13 @@ go run ./benchmark/web/driver --dir benchmark/web --n 1000 --mode stream --count
 go run ./benchmark/web/driver --dir benchmark/web --n 1000 --mode sab --count 4
 ```
 
-TinyGo: the same worker built with production flags
-(`GOOS=js GOARCH=wasm tinygo build -no-debug -panic=trap -opt=2`) works with the
-ring: zero fallbacks and ~12% faster 4-frame streams than the envelope in the
-same session (p50 3.24 ms stream → 2.83 ms sab). Absolute TinyGo numbers are not
-comparable to the Go-wasm table above; only the relative delta is meaningful.
+Historical: earlier release workers were built with TinyGo
+(`GOOS=js GOARCH=wasm tinygo build -no-debug -panic=trap -opt=2`), and the ring
+worked there too: zero fallbacks and ~12% faster 4-frame streams than the
+envelope in the same session (p50 3.24 ms stream → 2.83 ms sab). Absolute TinyGo
+numbers are not comparable to the Go-wasm table above; only the relative delta
+is meaningful. TinyGo support was removed, so this result is not reproducible
+from the current tree.
 
 ## P7 — Web worker response hot path (follow-up)
 
@@ -320,8 +322,10 @@ Notes:
   `lib/bridge/response_frame.dart`'s `kResponseHeaderBytes` in sync.
 - The request/response framing is internal to a bridge+worker release; the
   worker URL is versioned, so a new bridge loads the matching worker.
-- Verified with the TinyGo release worker (`-panic=trap -opt=2 -gc=precise`):
-  unary p50 0.135 ms, SAB 4-frame stream p50 0.16 ms, zero ring fallbacks.
+- Cross-checked on the then-current TinyGo release worker (`-panic=trap -opt=2
+  -gc=precise`): unary p50 0.135 ms, SAB 4-frame stream p50 0.16 ms, zero ring
+  fallbacks. TinyGo support was later removed; the standard-Go numbers above
+  are current.
 
 ## Notes
 

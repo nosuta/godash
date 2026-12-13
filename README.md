@@ -1,6 +1,6 @@
 # godash
 
-Cross-platform bridge core for Flutter + Go/TinyGo applications.
+Cross-platform bridge core for Flutter + Go applications.
 
 godash lets a Flutter app call Go code (native FFI on macOS/iOS/Android, a Web
 Worker on the web) through a single protobuf-enveloped transport, and gives you
@@ -8,7 +8,7 @@ typed, code-generated clients, streaming, server push, reverse calls, a SQLite
 abstraction, and an opt-in zero-copy "hot path" for latency-critical calls.
 
 This package is published to pub.dev: projects depend on it as
-`godash: ^2.9.6` and on the Go module
+`godash: ^2.9.7` and on the Go module
 `github.com/nosuta/godash/v2`. No local source checkout is required.
 Local-development and fork workflows can still use a `path:` dependency.
 
@@ -53,10 +53,10 @@ Run it yourself with `benchmark/native/bench.dart` (see
 
 ## Requirements
 
-Native builds need the Go toolchain plus the platform SDKs; web builds can use
-either standard Go or TinyGo. `godash doctor` checks for:
+Native builds need the Go toolchain plus the platform SDKs. `godash doctor`
+checks for:
 
-`go`, `flutter`, `dart`, `git`, `protoc`, `npm`, `perl`, `tinygo`
+`go`, `flutter`, `dart`, `git`, `protoc`, `npm`, `perl`
 
 Protobuf code generation also expects the protoc plugins to be installable from
 the Go module (`protoc-gen-go`, `protoc-gen-go-lite`) and
@@ -69,7 +69,7 @@ Platform support:
 | macOS | yes | — |
 | iOS | yes | — |
 | Android | yes | — |
-| Web (WASM) | — | yes (Go or TinyGo) |
+| Web (WASM) | — | yes (Go) |
 | Windows / Linux native | **unsupported** | — |
 
 ---
@@ -111,7 +111,7 @@ godash doctor               # verify toolchain
 
 godash does **not** vendor its source into the project. Instead the project:
 
-- depends on `godash: ^2.9.6` from pub.dev, and on the `native_internal`
+- depends on `godash: ^2.9.7` from pub.dev, and on the `native_internal`
   Flutter plugin materialised at `.godash/native_internal`,
 - has `go.mod` requiring `github.com/nosuta/godash/v2` (no `replace`),
 - declares messages/services in `proto/*.proto`,
@@ -166,7 +166,7 @@ Transport (lib/bridge/transport.dart)
   │  unary / stream / hotRaw
   ▼
 Bridge  ── native ──▶  dart:ffi ──▶  Go c-shared/c-archive exports
-        └─ web ─────▶  Worker postMessage ──▶ Go/TinyGo wasm worker
+        └─ web ─────▶  Worker postMessage ──▶ Go wasm worker
 ```
 
 `Bridge` is a singleton configured once at startup:
@@ -337,9 +337,9 @@ The response export path is zero-copy: Dart parses directly from the
 `modernc.org/sqlite`; on web (`sqlite_js.go`) it uses
 `go-wasmsqlite` + OPFS. The abstraction is identical across targets. Failed
 statements are returned as errors on both targets; the web driver catches the
-SQLite exception in JavaScript so it also works in the TinyGo `-panic=trap`
-release worker. If you add a Content-Security-Policy to a custom `web/_headers`,
-it must allow `'unsafe-eval'` (or omit `script-src`) for that helper.
+SQLite exception in JavaScript so a failed statement does not panic the worker.
+If you add a Content-Security-Policy to a custom `web/_headers`, it must allow
+`'unsafe-eval'` (or omit `script-src`) for that helper.
 
 ### FFI bindings are dynamic
 

@@ -49,7 +49,7 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 | Hot layout | `internal/hotlayout/hotlayout_test.go` | alignment, ordering, empty, floats, rejection of string/bytes/repeated | good |
 | Wiring renderers | `cmd/godash/wiring_gen_test.go` | `HotInvoke`, main.go hot exports, zero-copy request, scan `*.hot.go` | partial |
 | SQLite (native) | `sqlite/sqlite_test.go` | open + basic query | partial |
-| SQLite driver pin | `sqlite/sqlite_dep_test.go` | `go-wasmsqlite >= v0.5.0` (no `recover()`-based error handling that traps the TinyGo `-panic=trap` worker) | good |
+| SQLite driver pin | `sqlite/sqlite_dep_test.go` | `go-wasmsqlite >= v0.5.0` (reports failed statements as Go errors instead of panicking the worker) | good |
 | SQLite (web error contract) | `sqlite/webtest/sqlite_js_test.go` | failed statement returns an error (missing table, UNIQUE, stray ROLLBACK) and the connection survives; browser harness | good (needs harness) |
 | Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, framed global responses (port header), webPusher | good (needs harness) |
 | Web worker bootstrap | `cmd/godash/assets/assets_test.go` | host-file stamps, lazy `sqlite3.js` loader (no eager import) | good |
@@ -63,8 +63,8 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 | Flutter plugin stubs | `packages/native_internal/test/*` | default `getPlatformVersion` stubs | not meaningful |
 
 CI is `.github/workflows/test.yml`: `go vet`, `go test -race`, the wasm worker
-tests in Chrome, a TinyGo web-worker build, `flutter analyze`, `flutter test`
-and the Dart shared-memory Node smoke.
+tests in Chrome, a standard-Go release worker build, `flutter analyze`,
+`flutter test` and the Dart shared-memory Node smoke.
 
 ---
 
@@ -82,7 +82,7 @@ and the Dart shared-memory Node smoke.
 | G6 | P1 | `rpc`: flow gate under concurrent producers/consumers (stress) | races + missed wakeups |
 | G7 | P1 | `rpc`: unknown/oversized/negative credit payloads are ignored safely | robustness |
 | G8 | P2 | `internal/hotlayout`: reject proto3-optional, map, enum, oneof; field-number gaps | broaden the eligibility matrix |
-| G9 | P2 | `fetch`: native path against `httptest`; tinygo path compile-only | |
+| G9 | P2 | `fetch`: native path against `httptest`; js path compiles under `GOOS=js` | |
 
 ### 3.2 Dart bridge (`lib/bridge/`)
 
@@ -125,7 +125,7 @@ and the Dart shared-memory Node smoke.
 | E1 | P0 | Scaffold a temp project, run `godash prepare`, build a proto with a hot method + a stream, assert Go compiles and Dart analyzes | the closest thing to a real user project |
 | E2 | P1 | Web: run the worker round-trip (RPC, stream, push) via the js harness in CI | extends `web_js_test.go` |
 | E3 | P1 | Native lib builds: macOS `.a/xcframework`, Android `.so`, iOS `.a` | platform matrix |
-| E4 | P1 | TinyGo web build (`wasmTinyGoScript`) succeeds | distinct from standard Go wasm |
+| E4 | P1 | Release web worker build (`wasmStdScript`, standard Go) succeeds | catches worker-only build regressions |
 | E5 | P2 | Benchmark harness smoke test: assert echo correctness and emit JSON stats | also guards the harness itself |
 
 ### 3.6 Cross-cutting
@@ -203,7 +203,7 @@ Implemented in this pass:
 | P6 (Go) | `web/web_sab_test.go` | shared-ring producer: in-order drain, full-ring fallback, oversized-frame fallback |
 | P6 (Dart logic) | `test/bridge/shared_ring_test.dart` | pure `SharedRingReader`: order, wrap-around, empty, sequential drains |
 | P6 (Dart interop) | `test/web/shared_ring_web_smoke.dart` + `dart` CI job | `_JsSharedRingMemory` against a real `SharedArrayBuffer`, compiled to JS and run under Node |
-| E4 | `.github/workflows/test.yml` (`tinygo` job) | TinyGo `-panic=trap -opt=2` web-worker build |
+| E4 | `.github/workflows/test.yml` (`web` job) | standard-Go release web-worker build |
 
 Still open (see §3 for ids): D6 (`transport` with a fake Bridge seam — needs a
 production seam), C3 (compile the generated **Dart** output), L3/L4 (full

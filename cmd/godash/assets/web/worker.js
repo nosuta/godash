@@ -1,12 +1,11 @@
 "use strict";
 
-// Fatal reporting channel. A release worker builds with TinyGo -panic=trap,
-// whose wasm target cannot recover a panic or a syscall/js exception (see
-// WEB_WASM_NOTES.md §2). When that happens the Go main goroutine stops and no
-// RPC is ever answered again: the frontend would otherwise hang silently until
-// the user reloads. The reportFatal() calls below post a plain string on a
-// reserved prefix so the bridge can turn the death into a normal error, fail
-// every in-flight RPC, and surface a reload prompt instead of a frozen UI.
+// Fatal reporting channel. An unrecovered panic, or a syscall/js call that
+// throws, stops the Go main goroutine and no RPC is ever answered again: the
+// frontend would otherwise hang silently until the user reloads. The
+// reportFatal() calls below post a plain string on a reserved prefix so the
+// bridge can turn the death into a normal error, fail every in-flight RPC, and
+// surface a reload prompt instead of a frozen UI.
 const GODASH_FATAL_PREFIX = "__godash_worker_fatal__ ";
 
 function reportFatal(kind, detail) {
@@ -31,8 +30,7 @@ function reportFatal(kind, detail) {
 // The browser rejects WebSocket.close() codes other than 1000 and 3000-4999
 // with an InvalidAccessError, but Go WebSocket clients do close with 1006
 // (abnormal closure), 1011 (internal error) and others. A syscall/js call that
-// throws traps and kills a TinyGo -panic=trap release worker, so close() must
-// never throw.
+// throws panics the Go program, so close() must never throw.
 //
 // We cannot simply drop such a call either. coder/websocket calls Close() from
 // inside its own "error" event listener and then waits, still in that listener,
@@ -198,8 +196,7 @@ async function fetchWasm(go) {
         postMessage(undefined);
     });
     // The Go program only resolves go.run when its main goroutine stops, which
-    // here means an unrecovered panic triggered runtime.wasmExit (standard Go)
-    // or the wasm trapped (TinyGo -panic=trap). The worker can no longer serve
-    // RPCs, so make the death loud instead of silent.
+    // here means an unrecovered panic triggered runtime.wasmExit. The worker
+    // can no longer serve RPCs, so make the death loud instead of silent.
     reportFatal("go-exited", "Go main stopped; see the panic/fatal stack above");
 })();

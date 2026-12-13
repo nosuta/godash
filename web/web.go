@@ -15,7 +15,7 @@ import (
 )
 
 // RunWebWorker installs the message handler, wires the pusher, and blocks forever.
-// It is intended to be called from the main function of a Go/TinyGo WASM build.
+// It is intended to be called from the main function of a Go WASM build.
 func RunWebWorker() {
 	defer func() {
 		if r := recover(); r != nil {

@@ -14,7 +14,6 @@ var requiredTools = []tool{
 	{name: "protoc", check: []string{"--version"}, hint: "https://grpc.io/docs/protoc-installation/"},
 	{name: "npm", check: []string{"--version"}, hint: "https://nodejs.org/"},
 	{name: "perl", check: []string{"--version"}, hint: "https://www.perl.org/get.html"},
-	{name: "tinygo", check: []string{"version"}, hint: "https://tinygo.org/getting-started/install/"},
 }
 
 type tool struct {

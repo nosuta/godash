@@ -1,11 +1,12 @@
 // Guard against downgrading the web SQLite driver. v0.5.0 is the first
 // go-wasmsqlite release that reports failed statements as Go errors without
-// recover(); older releases trap the TinyGo -panic:trap release worker on the
-// first missing table / constraint violation / stray ROLLBACK. v0.5.1 made the
-// SQLite JS module shared per Worker, so reopening the database -- a retry
-// after a failed open -- no longer dies inside the module loader. The
-// behavioural contract is covered by the browser harness (sqlite/webtest);
-// this test makes the versions that provide it part of `go test ./...`.
+// recover(); older releases let a failed statement (missing table, constraint
+// violation, stray ROLLBACK) throw a JS exception and panic the worker, killing
+// every in-flight RPC. v0.5.1 made the SQLite JS module shared per Worker, so
+// reopening the database -- a retry after a failed open -- no longer dies
+// inside the module loader. The behavioural contract is covered by the browser
+// harness (sqlite/webtest); this test makes the versions that provide it part
+// of `go test ./...`.
 
 //go:build !js
 
@@ -32,7 +33,7 @@ func TestGoWasmSQLiteDriverVersion(t *testing.T) {
 	want := [...]int{0, 5, 1}
 	if compareSemver(got, want) < 0 {
 		t.Fatalf("go-wasmsqlite %q is too old: need >= v0.5.0 so failed SQL "+
-			"statements do not trap the TinyGo -panic=trap worker", version)
+			"statements return an error instead of panicking the worker", version)
 	}
 }
 

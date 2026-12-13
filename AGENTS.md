@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents working in the **godash** repository.
 
-godash is a Flutter + Go/TinyGo bridge core: a protobuf-enveloped FFI/Web-Worker
+godash is a Flutter + Go bridge core: a protobuf-enveloped FFI/Web-Worker
 transport, code generators, a SQLite abstraction, and layered performance paths
 (async envelope → packed hot path). See `README.md` for the user
 view and `PLAN.md` for the performance roadmap.
@@ -40,8 +40,8 @@ flutter test
 (cd cmd/go_js_wasm_exec && go build -o /tmp/go_js_wasm_exec .)
 GOOS=js GOARCH=wasm go test -exec /tmp/go_js_wasm_exec ./web
 
-# TinyGo web worker build (P6 ring uses syscall/js APIs TinyGo must support)
-GOOS=js GOARCH=wasm tinygo build -no-debug -panic=trap -opt=2 -o /tmp/worker_tinygo.wasm ./benchmark/web/worker
+# Release web worker build (standard Go; the P6 ring uses syscall/js APIs)
+GOOS=js GOARCH=wasm go build -o /tmp/worker.wasm ./benchmark/web/worker
 
 # Dart shared-memory web interop smoke. Flutter's Chrome test runner is not
 # cross-origin isolated, so this runs the compiled JS under Node (which always
@@ -65,8 +65,8 @@ Notes:
   testing generation.
 - The test plan (coverage inventory + gaps) is `TEST_PLAN.md`;
   `.github/workflows/test.yml` runs `go vet`, `go test -race`, the wasm worker
-  tests in Chrome, a TinyGo web-worker build, the Flutter analyze/test suite and
-  the Dart shared-memory Node smoke.
+  tests in Chrome, a standard-Go web-worker build, the Flutter analyze/test
+  suite and the Dart shared-memory Node smoke.
 - `test/integration/native_bridge_test.dart` builds the c-shared benchmark
   backend in `setUpAll` and skips itself if Go is unavailable.
 
@@ -197,11 +197,11 @@ preamble (`void* message; int size;`).
 - A `SharedArrayBuffer` is never transferred (it is shared by reference); the
   request `ArrayBuffer` is the only transferable.
 - Streaming only: `rpcUnsafe`/unary never allocates a ring.
-- Works on both standard Go wasm and TinyGo: only `syscall/js` APIs TinyGo
-  supports are used (`Value.New` with args, `SetIndex`, `Call("subarray")`,
+- Works on the standard Go wasm runtime: only `syscall/js` APIs available under
+  `GOOS=js` are used (`Value.New` with args, `SetIndex`, `Call("subarray")`,
   `js.CopyBytesToJS`/`CopyBytesToGo`, `js.Global().Get("Atomics"|"Int32Array"|
-  "Uint8Array")`). Verified end to end with a TinyGo `-panic=trap -opt=2` worker
-  in the benchmark (ring used, zero fallbacks).
+  "Uint8Array")`). Verified end to end with the release worker in the benchmark
+  (ring used, zero fallbacks).
 
 ### 7. Web response channel (P7)
 
@@ -259,8 +259,8 @@ output. `cmd/godash/wiring_gen_test.go` covers the wiring renderers.
   opens the DB once in `EntryPoint`; tests that need two `Open`s must live in
   separate packages so the browser harness gives each its own worker (see
   `sqlite/webtest/`). Failed SQL must be returned as an error: go-wasmsqlite
-  v0.5.0 catches the JS exception with a `Function`-based helper because
-  `recover()` does not run under TinyGo `-panic:trap`. `worker.js` installs a
+  v0.5.0 catches the JS exception with a `Function`-based helper, so a failed
+  statement does not panic the worker. `worker.js` installs a
   lazy `sqlite3InitModule` that imports `sqlite3.js` on the first DB open, so
   startup does not parse the ~420 KB script; a failed import is a normal Go
   error rather than a dead worker.

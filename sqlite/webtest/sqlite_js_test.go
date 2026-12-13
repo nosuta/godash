@@ -1,9 +1,8 @@
 // Regression coverage for the web (OPFS) SQLite driver. A failed statement
-// must surface as a Go error and leave the connection usable: the TinyGo
-// release worker is built with -panic=trap, so a trapped SQLite exception
-// would kill the whole worker and hang every in-flight RPC. This test runs in
-// the browser harness (`GOOS=js GOARCH=wasm go test -exec go_js_wasm_exec
-// ./sqlite/webtest`), where the OPFS VFS is available.
+// must surface as a Go error and leave the connection usable: an uncaught
+// SQLite exception would panic the worker and hang every in-flight RPC. This
+// test runs in the browser harness (`GOOS=js GOARCH=wasm go test -exec
+// go_js_wasm_exec ./sqlite/webtest`), where the OPFS VFS is available.
 //
 // This lives in its own package on purpose: sqlite3InitModule() consumes a
 // global init state and can only run once per worker, so a second sql.Open in
