@@ -1,3 +1,13 @@
+## 2.9.8
+
+* Fix: deployments showed `latest` instead of the app version.
+  `cmd/gen_go_build_version` derived `AppVersion` only from
+  `git describe --tags`, which fails in a checkout without tags (CI and
+  Cloudflare Pages clone shallow), so the app displayed the `latest` fallback.
+  The generator now falls back to the `version:` in the project's
+  `pubspec.yaml` (without the `+build` suffix), which every checkout carries;
+  `latest` is reserved for a build with neither tags nor a pubspec version.
+
 ## 2.9.7
 
 * Web builds no longer support TinyGo. Standard Go has been the release worker

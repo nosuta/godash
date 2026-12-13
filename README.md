@@ -150,6 +150,13 @@ web/*                     # worker assets, wasm_exec.js, sqlite wasm
 
 Your handlers (`go/rpc/*_server.go`) and `entrypoint.go` are preserved.
 
+`lib/version/version.dart` holds two values: `GoBuildVersion` is the generation
+timestamp, used to bust the web worker's cache, and `AppVersion` is what the app
+displays. `AppVersion` comes from `git describe --tags`, so it reports the
+distance from the release; a checkout without tags (CI and Cloudflare Pages
+clone shallow) has no tag to describe, so the generator falls back to the
+`version:` in the project's `pubspec.yaml` (without Dart's `+build` suffix).
+
 See `cmd/godash/assets/_template/README.md` (embedded; also extracted into every new project) for the full project layout.
 
 ---
