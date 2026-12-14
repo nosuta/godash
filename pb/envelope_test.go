@@ -60,6 +60,7 @@ func TestResponseRoundTrip(t *testing.T) {
 		{Responses: &Response_RpcResponse{RpcResponse: &RpcResponse{
 			Payload: []byte("payload"),
 		}}},
+		{RequestPort: 77, Responses: &Response_Done{Done: &Done{}}},
 		{}, // no oneof set
 	}
 	for i, want := range cases {

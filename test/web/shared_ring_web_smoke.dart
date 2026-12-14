@@ -68,12 +68,19 @@ void _check(bool condition, String message) {
   }
 }
 
+/// Copies every currently-published frame out of the ring.
+List<List<int>> _drain(SharedRingReader reader) {
+  final frames = <List<int>>[];
+  reader.drainEach((frame) => frames.add(List<int>.of(frame)));
+  return frames;
+}
+
 void main() {
   final total = kSharedRingControlBytes + _slots * _slotBytes;
   final buffer = createSharedRingBuffer(slots: _slots, slotBytes: _slotBytes);
   _data = _DataView(buffer, 0, total);
   _bytes = _Uint8View(buffer, 0, total);
-  _counter = _Int32View(buffer, 0, 1);
+  _counter = _Int32View(buffer, kSharedRingUsedOffset, 1);
   _atomics = _Atomics._(globalContext.getProperty<JSObject>('Atomics'.toJS));
   final reader = createSharedRingReader(
     buffer,
@@ -83,14 +90,14 @@ void main() {
 
   _publish([1, 2, 3]);
   _publish([4, 5]);
-  var frames = reader.drain();
+  var frames = _drain(reader);
   _check(frames.length == 2, 'first drain count: ${frames.length}');
   _check('${frames[0]}' == '[1, 2, 3]', 'frame 0: ${frames[0]}');
   _check('${frames[1]}' == '[4, 5]', 'frame 1: ${frames[1]}');
 
   // The read cursor wraps back to slot 0.
   _publish([6, 7, 8, 9]);
-  frames = reader.drain();
+  frames = _drain(reader);
   _check(frames.length == 1, 'second drain count: ${frames.length}');
   _check('${frames[0]}' == '[6, 7, 8, 9]', 'frame 2: ${frames[0]}');
 

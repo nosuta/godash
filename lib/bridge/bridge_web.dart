@@ -11,7 +11,6 @@ import 'package:logging/logging.dart';
 
 import 'package:godash/pb/core.pb.dart';
 import 'package:godash/bridge/backpressure.dart';
-import 'package:godash/bridge/response_frame.dart';
 import 'package:godash/bridge/shared_ring.dart';
 import 'package:godash/bridge/shared_ring_web.dart';
 
@@ -338,12 +337,12 @@ class Bridge extends ChangeNotifier {
     }
     final view = (data as JSUint8Array).toDart;
     try {
-      final (port, response) = decodeResponseFrame(view);
-      _handleResponse(port, response);
+      final response = Response.fromBuffer(view);
+      _handleResponse(response.requestPort.toInt(), response);
     } catch (error) {
-      // Malformed framing or protobuf: fail loudly so a broken worker does not
-      // leave callers waiting.
-      _markFatal('bad response frame: $error');
+      // Malformed protobuf: fail loudly so a broken worker does not leave
+      // callers waiting.
+      _markFatal('bad response: $error');
     }
   }
 
@@ -439,19 +438,18 @@ class Bridge extends ChangeNotifier {
     if (ring == null) {
       return;
     }
-    // The ring carries the same framed bytes as the envelope
-    // (`[int64 LE port][Response]`, see rpc.CallSink), so the header must be
-    // stripped before decoding. The frame is a view over the
+    // The ring carries the same Response messages as the envelope, with the
+    // request port in Response.request_port. The frame is a view over the
     // SharedArrayBuffer, so parse it before the reader releases its slot (see
     // SharedRingReader.drainEach).
     ring.drainEach((frame) {
       try {
-        final (_, response) = decodeResponseFrame(frame);
+        final response = Response.fromBuffer(frame);
         _handleStreamResponse(port, state, response);
       } catch (error) {
-        // Malformed framing or protobuf: fail loudly like the envelope path,
-        // so a broken worker does not leave the stream silently open.
-        _markFatal('bad response frame: $error');
+        // Malformed protobuf: fail loudly like the envelope path, so a broken
+        // worker does not leave the stream silently open.
+        _markFatal('bad response: $error');
       }
     });
   }
@@ -464,7 +462,6 @@ class Bridge extends ChangeNotifier {
     _config!
         .appEncryptionKey()
         .then((key) {
-          _log.info('app encryption key: $key');
           final req = Request(init: Init(appEncryptionKey: key));
           rpcUnsafe(req).then((resp) {
             _log.info('bridge global init response');
@@ -641,43 +638,7 @@ class Bridge extends ChangeNotifier {
     if (policy == null || policy.strategy == Backpressure.none) {
       return controller.stream;
     }
-    if (policy.strategy == Backpressure.block) {
-      // The web worker runs the same Go dispatcher, so the credit control
-      // request travels over the same envelope.
-      unawaited(_sendFlowCredit(port, policy.bufferSize));
-    }
-    return applyBackpressure(
-      controller.stream,
-      policy,
-      onDemand: policy.strategy == Backpressure.block
-          ? (credits) => unawaited(_sendFlowCredit(port, credits))
-          : null,
-    );
-  }
-
-  /// Sends a block-strategy credit grant to the Go worker producer over the
-  /// existing envelope (reserved [kFlowCreditPath]).
-  Future<void> _sendFlowCredit(Int64 port, int credits) async {
-    if (credits <= 0) {
-      return;
-    }
-    final payload = Uint8List(12);
-    final view = ByteData.sublistView(payload);
-    // dart2js has no setInt64; the wire layout is a little-endian int64 port
-    // followed by an int32 credit count, so write the two 32-bit halves.
-    final portValue = port.toInt();
-    view.setUint32(0, portValue & 0xFFFFFFFF, Endian.little);
-    view.setUint32(4, portValue ~/ 0x100000000, Endian.little);
-    view.setInt32(8, credits, Endian.little);
-    try {
-      await rpcUnsafe(
-        Request(
-          rpcRequest: RpcRequest(path: kFlowCreditPath, payload: payload),
-        ),
-      );
-    } catch (e) {
-      _log.warning('flow credit failed: $e');
-    }
+    return applyBackpressure(controller.stream, policy);
   }
 }
 

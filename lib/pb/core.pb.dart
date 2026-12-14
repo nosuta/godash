@@ -539,12 +539,14 @@ class Response extends $pb.GeneratedMessage {
     Done? done,
     Push? push,
     RpcResponse? rpcResponse,
+    $fixnum.Int64? requestPort,
   }) {
     final result = create();
     if (error != null) result.error = error;
     if (done != null) result.done = done;
     if (push != null) result.push = push;
     if (rpcResponse != null) result.rpcResponse = rpcResponse;
+    if (requestPort != null) result.requestPort = requestPort;
     return result;
   }
 
@@ -575,6 +577,7 @@ class Response extends $pb.GeneratedMessage {
     ..aOM<Push>(7, _omitFieldNames ? '' : 'push', subBuilder: Push.create)
     ..aOM<RpcResponse>(10, _omitFieldNames ? '' : 'rpcResponse',
         subBuilder: RpcResponse.create)
+    ..aInt64(12, _omitFieldNames ? '' : 'requestPort')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -650,6 +653,19 @@ class Response extends $pb.GeneratedMessage {
   void clearRpcResponse() => $_clearField(10);
   @$pb.TagNumber(10)
   RpcResponse ensureRpcResponse() => $_ensure(3);
+
+  /// request_port is the port of the Request this response answers. The web
+  /// worker sets it so the bridge can route a response that arrives on the
+  /// single global postMessage channel; native responses leave it unset (their
+  /// ReceivePort already identifies the call).
+  @$pb.TagNumber(12)
+  $fixnum.Int64 get requestPort => $_getI64(4);
+  @$pb.TagNumber(12)
+  set requestPort($fixnum.Int64 value) => $_setInt64(4, value);
+  @$pb.TagNumber(12)
+  $core.bool hasRequestPort() => $_has(4);
+  @$pb.TagNumber(12)
+  void clearRequestPort() => $_clearField(12);
 }
 
 /// RpcRequest

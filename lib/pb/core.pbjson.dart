@@ -154,6 +154,7 @@ final $typed_data.Uint8List requestDescriptor = $convert.base64Decode(
 const Response$json = {
   '1': 'Response',
   '2': [
+    {'1': 'request_port', '3': 12, '4': 1, '5': 3, '10': 'requestPort'},
     {
       '1': 'error',
       '3': 1,
@@ -198,10 +199,10 @@ const Response$json = {
 
 /// Descriptor for `Response`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List responseDescriptor = $convert.base64Decode(
-    'CghSZXNwb25zZRIhCgVlcnJvchgBIAEoCzIJLnBiLkVycm9ySABSBWVycm9yEh4KBGRvbmUYBi'
-    'ABKAsyCC5wYi5Eb25lSABSBGRvbmUSHgoEcHVzaBgHIAEoCzIILnBiLlB1c2hIAFIEcHVzaBI0'
-    'CgxycGNfcmVzcG9uc2UYCiABKAsyDy5wYi5ScGNSZXNwb25zZUgAUgtycGNSZXNwb25zZUILCg'
-    'lyZXNwb25zZXM=');
+    'CghSZXNwb25zZRIhCgxyZXF1ZXN0X3BvcnQYDCABKANSC3JlcXVlc3RQb3J0EiEKBWVycm9yGA'
+    'EgASgLMgkucGIuRXJyb3JIAFIFZXJyb3ISHgoEZG9uZRgGIAEoCzIILnBiLkRvbmVIAFIEZG9u'
+    'ZRIeCgRwdXNoGAcgASgLMggucGIuUHVzaEgAUgRwdXNoEjQKDHJwY19yZXNwb25zZRgKIAEoCz'
+    'IPLnBiLlJwY1Jlc3BvbnNlSABSC3JwY1Jlc3BvbnNlQgsKCXJlc3BvbnNlcw==');
 
 @$core.Deprecated('Use rpcRequestDescriptor instead')
 const RpcRequest$json = {

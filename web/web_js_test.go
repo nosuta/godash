@@ -8,13 +8,12 @@
 //
 // The Dart side sends a request as [Uint8Array] (plus an optional shared-memory
 // descriptor) and every response comes back on the worker's single global
-// channel, prefixed with the little-endian request port. A bare number on that
-// channel is a shared-ring signal carrying the port.
+// channel with Response.request_port set. A bare number on that channel is a
+// shared-ring signal carrying the port.
 package web
 
 import (
 	"context"
-	"encoding/binary"
 	"log/slog"
 	"os"
 	"testing"
@@ -27,9 +26,6 @@ import (
 )
 
 const jsTestTimeout = 10 * time.Second
-
-// testResponseHeader mirrors rpc.ResponseHeaderBytes.
-const testResponseHeader = 8
 
 func TestMain(m *testing.M) {
 	slog.SetLogLoggerLevel(slog.LevelError)
@@ -61,18 +57,14 @@ func capturePostMessage(frames chan []byte, signals chan int64) (release func())
 	}
 }
 
-// decodeFramed splits a worker frame into its request port and Response.
+// decodeFramed decodes a worker message into its request port and Response.
 func decodeFramed(t *testing.T, b []byte) (int64, *pb.Response) {
 	t.Helper()
-	if len(b) < testResponseHeader {
-		t.Fatalf("frame is %d bytes, want at least %d", len(b), testResponseHeader)
-	}
-	port := int64(binary.LittleEndian.Uint64(b[:testResponseHeader]))
 	resp := &pb.Response{}
-	if err := resp.UnmarshalVT(b[testResponseHeader:]); err != nil {
+	if err := resp.UnmarshalVT(b); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	return port, resp
+	return resp.GetRequestPort(), resp
 }
 
 func recvFramed(t *testing.T, ch chan []byte) (int64, *pb.Response) {
@@ -131,36 +123,6 @@ func TestOnMessageBadProtobuf(t *testing.T) {
 	}
 	if resp.GetError().GetMessage() == "" {
 		t.Fatal("error message must not be empty")
-	}
-}
-
-// A request whose port is readable but whose body is corrupt must fail only
-// that call: port 0 would reach the bridge's global (fatal) error path and fail
-// every in-flight request.
-func TestOnMessageCorruptRequestKeepsPort(t *testing.T) {
-	resetWebHandlers(t)
-	ch := make(chan []byte, 16)
-	defer capturePostMessage(ch, nil)()
-
-	// field 5 (port) varint 301, then field 2 length-delimited claiming 8 bytes
-	// with no payload.
-	postRequest(t, []byte{0x28, 0xAD, 0x02, 0x12, 0x08})
-
-	port, resp := recvFramed(t, ch)
-	if port != 301 {
-		t.Fatalf("parse error frame has port %d, want 301", port)
-	}
-	if resp.GetError() == nil {
-		t.Fatalf("expected error response, got %+v", resp)
-	}
-
-	// The call must also be closed: dispatch (and its sink.done()) was skipped.
-	port, done := recvFramed(t, ch)
-	if port != 301 {
-		t.Fatalf("done frame has port %d, want 301", port)
-	}
-	if done.GetDone() == nil {
-		t.Fatalf("expected done after the error, got %+v", done)
 	}
 }
 

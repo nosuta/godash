@@ -28,8 +28,8 @@ Local-development and fork workflows can still use a `path:` dependency.
   - **packed hot path** (`option (godash.hot) = true;`) — bypasses protobuf
     entirely for scalar-only unary methods.
 - **Stream backpressure.** Opt-in per stream: `dropLatest` (conflate),
-  `bufferDrop` (ring buffer), `block` (lossless, with a Go credit signal) and
-  `batch`, applied in shared Dart on both transports.
+  `bufferDrop` (ring buffer) and `batch`, applied in shared Dart on both
+  transports.
 - **Opt-in web shared memory.** With cross-origin isolation, streaming RPCs can
   publish frames through a per-stream `SharedArrayBuffer` ring and signal with a
   bare numeric message (envelope fallback preserved).
@@ -269,27 +269,11 @@ client.serverStream(req, backpressure: const BackpressurePolicy.dropLatest());
 | `none` | pass-through (default) |
 | `dropLatest` | conflate: keep only the newest item, drop stale pending ones |
 | `bufferDrop` | bounded ring buffer; drop the oldest item on overflow |
-| `block` | lossless bounded buffer; pauses the producer when full |
 | `batch` | coalesce up to `batchMaxSize` or `batchMaxDelay`, then deliver |
 
-`block` uses a credit signal sent over the existing envelope (reserved
-`RpcRequest` path `/godash.flow/Credit`, no wire-format change). A Go streaming
-handler opts in with:
-
-```go
-gate := rpc.FlowFromContext(ctx)
-for {
-    if gate != nil {
-        if err := gate.Acquire(ctx); err != nil {
-            return err
-        }
-    }
-    ch <- response
-}
-```
-
-Handlers that do not call `FlowFromContext` are unaffected; for them `block`
-still applies Dart-side buffering and source pausing.
+There is no lossless "pause the producer" strategy: it needed a Go-side credit
+protocol on every stream, which no application used. Size the `bufferDrop`
+bound for the consumer instead.
 
 ### Web shared memory (opt-in)
 
@@ -455,5 +439,5 @@ The performance work is tracked in `PLAN.md`:
 | P3 typed hot-path C exports | done |
 | follow-up: remove ffigen | done |
 | P4 request ownership transfer | done |
-| P5 stream backpressure | done |
+| P5 stream backpressure | done (`dropLatest`/`bufferDrop`/`batch`; lossless `block` removed) |
 | P6 SharedArrayBuffer (opt-in) | done |

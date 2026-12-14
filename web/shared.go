@@ -8,25 +8,10 @@ import (
 	"syscall/js"
 )
 
-// Shared-memory ring layout (mirrored by lib/bridge/shared_ring.dart):
-//
-//	offset 0             int32  atomically-managed count of unread frames
-//	offset 16 + i*slot   int32  little-endian frame length, then payload
-//
-// A frame written to the ring is signalled with a bare numeric postMessage on
-// the worker's global channel, carrying the request port. Frames that do not
-// fit (or a full ring) fall back to the framed binary envelope, so the consumer
-// never observes reordering: the worker emits exactly one message per frame, in
-// order, and the consumer only drains a ring on numeric signals.
-const (
-	sharedUsedOffset  = 0
-	sharedPayloadBase = 16
-	sharedFrameHeader = 4
-)
-
-// responseSink abstracts where worker responses go: the framed envelope
-// (default) or a shared-memory ring when the request opted in. Frames are
-// already prefixed with the request port by rpc.CallSink.
+// responseSink abstracts where worker responses go: the binary envelope
+// (default) or a shared-memory ring when the request opted in. Each message is
+// a Response whose request_port field names the call (rpc.CallSink stamps it on
+// handler responses; the worker stamps the frames it builds itself).
 type responseSink interface {
 	setPort(port int64)
 	send(message []byte)
@@ -58,7 +43,7 @@ func (s *sharedSink) send(message []byte) {
 }
 
 func (s *sharedSink) done() {
-	done := frameResponse(s.port, doneMessage())
+	done := doneMessage(s.port)
 	if !s.ring.write(s.port, done) {
 		postMessage(done)
 	}

@@ -189,7 +189,6 @@ type Request struct {
 	unknownFields []byte
 	Port          int64 `protobuf:"varint,5,opt,name=port,proto3" json:"port,omitempty"`
 	// Types that are assignable to Requests:
-	//
 	//	*Request_Init
 	//	*Request_Cancel
 	//	*Request_RpcRequest
@@ -276,8 +275,12 @@ func (*Request_ReverseResponse) isRequest_Requests() {}
 // Response
 type Response struct {
 	unknownFields []byte
+	// request_port is the port of the Request this response answers. The web
+	// worker sets it so the bridge can route a response that arrives on the
+	// single global postMessage channel; native responses leave it unset (their
+	// ReceivePort already identifies the call).
+	RequestPort int64 `protobuf:"varint,12,opt,name=request_port,json=requestPort,proto3" json:"requestPort,omitempty"`
 	// Types that are assignable to Responses:
-	//
 	//	*Response_Error
 	//	*Response_Done
 	//	*Response_Push
@@ -290,6 +293,13 @@ func (x *Response) Reset() {
 }
 
 func (*Response) ProtoMessage() {}
+
+func (x *Response) GetRequestPort() int64 {
+	if x != nil {
+		return x.RequestPort
+	}
+	return 0
+}
 
 func (m *Response) GetResponses() isResponse_Responses {
 	if m != nil {
@@ -604,6 +614,7 @@ func (m *Response) CloneVT() *Response {
 		return (*Response)(nil)
 	}
 	r := new(Response)
+	r.RequestPort = m.RequestPort
 	if m.Responses != nil {
 		r.Responses = m.Responses.(interface{ CloneOneofVT() isResponse_Responses }).CloneOneofVT()
 	}
@@ -994,6 +1005,9 @@ func (this *Response) EqualVT(that *Response) bool {
 		}).EqualVT(that.Responses) {
 			return false
 		}
+	}
+	if this.RequestPort != that.RequestPort {
+		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -1600,6 +1614,11 @@ func (m *Response) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i -= size
 	}
+	if m.RequestPort != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.RequestPort))
+		i--
+		dAtA[i] = 0x60
+	}
 	return len(dAtA) - i, nil
 }
 
@@ -2014,6 +2033,9 @@ func (m *Response) SizeVT() (n int) {
 	_ = l
 	if vtmsg, ok := m.Responses.(interface{ SizeVT() int }); ok {
 		n += vtmsg.SizeVT()
+	}
+	if m.RequestPort != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.RequestPort))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -2907,6 +2929,15 @@ func (m *Response) UnmarshalVT(dAtA []byte) error {
 				m.Responses = &Response_RpcResponse{RpcResponse: v}
 			}
 			iNdEx = postIndex
+		case 12:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RequestPort", wireType)
+			}
+			m.RequestPort = 0
+			m.RequestPort, iNdEx, err = protobuf_go_lite.DecodeVarintInt64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])

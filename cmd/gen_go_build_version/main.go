@@ -94,7 +94,13 @@ func pubspecVersion(dir string) string {
 // ignored.
 func parsePubspecVersion(pubspec string) string {
 	for _, line := range strings.Split(pubspec, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "version:")
+		// A top-level pubspec key starts at column 0. An indented `version:`
+		// belongs to a nested map (a dependency or asset entry) and must not be
+		// mistaken for the package version.
+		if line != strings.TrimLeft(line, " \t") {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "version:")
 		if !ok {
 			continue
 		}

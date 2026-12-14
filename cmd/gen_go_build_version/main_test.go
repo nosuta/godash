@@ -19,6 +19,11 @@ func TestParsePubspecVersion(t *testing.T) {
 		"placeholder":   {"version: {{version}}\n", ""},
 		"missing":       {"name: app\n", ""},
 		"empty":         {"version:\n", ""},
+		"nested only":   {"dependencies:\n  foo:\n    version: 9.9.9\n", ""},
+		"nested before top level": {
+			"dependencies:\n  foo:\n    version: 1.0.0\nversion: 2.0.0\n",
+			"v2.0.0",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

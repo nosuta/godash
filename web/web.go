@@ -40,7 +40,7 @@ func webPusher(push *pb.Push, port int64) error {
 		return err
 	}
 	// Pushes are not tied to a request port.
-	postMessage(frameResponse(0, b))
+	postMessage(b)
 	return nil
 }
 
@@ -69,28 +69,19 @@ func onMessage(global js.Value, args []js.Value) any {
 		defer cancel()
 		req := pb.Request{}
 		if err := req.UnmarshalVT(message); err != nil {
-			// The bridge is waiting on this request's port. Attribute the
-			// failure to that call when the port is still readable, so one
-			// corrupt frame does not fail every in-flight request through the
-			// bridge's global (fatal) error path.
-			if port, ok := peekPort(message); ok {
-				slog.Warn("web worker request failed to decode", "port", port, "error", err)
-				postError(port, err)
-				// Close the call as well: dispatch (and its sink.done()) is
-				// skipped here, so a stream would otherwise wait forever for a
-				// Done that never arrives.
-				postDone(port)
-				return
-			}
-			// Port 0 tells the bridge this is a global/fatal error.
+			// A request the worker cannot decode cannot be attributed to a
+			// call: report it as a global (fatal) error and let the bridge fail
+			// its in-flight requests. Keep the wire format small rather than
+			// hand-scanning a malformed protobuf for the port.
+			slog.Warn("web worker request failed to decode", "error", err)
 			postError(0, err)
 			return
 		}
 		sink.setPort(req.Port)
 		// CallSink reuses one marshal buffer across the responses of this
-		// request and frames each one with the request port. sink.send copies
-		// the bytes (ring write or transferable envelope) before returning, so
-		// the buffer is safe to overwrite on the next frame.
+		// request and stamps the request port on each Response. sink.send
+		// copies the bytes (ring write or transferable envelope) before
+		// returning, so the buffer is safe to overwrite on the next frame.
 		if err := rpc.RPC().CallSink(ctx, &req, func(b []byte) error {
 			sink.send(b)
 			return nil
@@ -114,6 +105,7 @@ func postMessage(message []byte) {
 
 func postError(port int64, err error) {
 	resp := &pb.Response{
+		RequestPort: port,
 		Responses: &pb.Response_Error{
 			Error: &pb.Error{
 				Message: err.Error(),
@@ -124,9 +116,9 @@ func postError(port int64, err error) {
 	if merr != nil {
 		panic(merr)
 	}
-	postMessage(frameResponse(port, errmsg))
+	postMessage(errmsg)
 }
 
 func postDone(port int64) {
-	postMessage(frameResponse(port, doneMessage()))
+	postMessage(doneMessage(port))
 }

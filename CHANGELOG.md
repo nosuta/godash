@@ -1,3 +1,29 @@
+## Unreleased
+
+* Remove the unused lossless `Backpressure.block` strategy, the reserved
+  `/godash.flow/Credit` RPC path and `rpc.FlowGate`. It had no consumer, and
+  every RPC (including unary calls) allocated a gate and a context value for
+  it. The strategies are now `dropLatest`, `bufferDrop` and `batch` (plus
+  `none`); the benchmark's gated stream is a plain stream.
+* Web worker responses carry their request port in `Response.request_port`
+  instead of an 8-byte `[int64 LE port]` prefix. This removes the duplicated
+  framing constants, the dart2js 64-bit `ByteData` workaround and the
+  hand-written `peekPort` protobuf scan; a request the worker cannot decode is
+  reported on port 0 (global) again. `proto/core.proto` gains a field, which is
+  backward compatible.
+* `rpc.SetRequestObserver` is active only in `debug` builds (`godash web run`).
+  Release builds keep a no-op so callers compile, and the web worker no longer
+  runs a heap sampler in production.
+* `SharedRingReader.drain()` (test-only) is removed; use `drainEach`, which
+  parses each frame before releasing its slot.
+* The web bridge no longer logs the app encryption key at INFO.
+* `gen_go_build_version` only reads a top-level pubspec `version:`; an indented
+  nested value can no longer be mistaken for it.
+* The shared-memory ring layout has a language-neutral fixture
+  (`web/shared_ring_layout.json`) checked by both the Go and Dart tests.
+* RPC dispatch no longer builds the debug `remained ports` list unless debug
+  logging is enabled.
+
 ## 2.9.9
 
 * Web memory: `rpc.SetRequestObserver` lets a frontend label dispatch by RPC

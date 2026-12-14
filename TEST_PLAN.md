@@ -43,22 +43,22 @@ Hygiene: `go test ./...` rewrites `sqlite/testdb`; restore with
 
 | area | test file | what it covers | status |
 |---|---|---|---|
-| RPC dispatch | `rpc/rpc_test.go` | unary, stream ordering, Init, cancel (port-keyed + pre-cancelled), reverse calls, push, registry, `CallSink` framing/order/error | good |
-| Flow control | `rpc/flow_test.go` | gate credits, block/cancel/closed, reserved-path interception, pending credits | good |
+| RPC dispatch | `rpc/rpc_test.go` | unary, stream ordering, Init, cancel (port-keyed + pre-cancelled), reverse calls, push, registry, `CallSink` port stamping/order/error | good |
 | FFI byte helpers | `dart_api/bridge_test.go` | `BytesToPointerAddress` round-trip, uniqueness, large payload, `PointerAddr` | partial (C-free only) |
 | Hot layout | `internal/hotlayout/hotlayout_test.go` | alignment, ordering, empty, floats, rejection of string/bytes/repeated | good |
 | Wiring renderers | `cmd/godash/wiring_gen_test.go` | `HotInvoke`, main.go hot exports, zero-copy request, scan `*.hot.go` | partial |
 | SQLite (native) | `sqlite/sqlite_test.go` | open + basic query | partial |
 | SQLite driver pin | `sqlite/sqlite_dep_test.go` | `go-wasmsqlite >= v0.5.0` (reports failed statements as Go errors instead of panicking the worker) | good |
 | SQLite (web error contract) | `sqlite/webtest/sqlite_js_test.go` | failed statement returns an error (missing table, UNIQUE, stray ROLLBACK) and the connection survives; browser harness | good (needs harness) |
-| Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, framed global responses (port header), webPusher | good (needs harness) |
+| Web worker protocol | `web/web_js_test.go` | onMessage Init/RPC/stream+Done/bad-proto/non-MessageEvent, `Response.request_port` routing, webPusher | good (needs harness) |
 | Web worker bootstrap | `cmd/godash/assets/assets_test.go` | host-file stamps, lazy `sqlite3.js` loader (no eager import) | good |
-| Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback, framed frames, port-carrying signals | good (needs harness) |
-| Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains, `drainEach` parse-before-consume, `drain` copies | good |
-| Dart response framing | `test/bridge/response_frame_test.dart` | port + Response decode, port 0, short-frame rejection; also run with `--platform chrome` (DDC has no `getInt64`) | good |
+| Web shared ring (Go) | `web/web_sab_test.go` | in-order drain, full-ring fallback, oversized-frame fallback, port-carrying signals | good (needs harness) |
+| Ring layout | `web/ring_layout_test.go` + `test/bridge/ring_layout_test.dart` | Go and Dart layout constants match `web/shared_ring_layout.json` | good |
+| Dart shared ring | `test/bridge/shared_ring_test.dart` | pure reader: order, wrap-around, empty, sequential drains, `drainEach` parse-before-consume | good |
+| Dart response port | `pb/envelope_test.go` (Go) + the web worker tests | `Response.request_port` round-trips; the Dart bridge reads it (untested runtime, see D7) | partial |
 | Dart SAB web interop | `test/web/shared_ring_web_smoke.dart` | real `SharedArrayBuffer` via `_JsSharedRingMemory` (compiled JS + Node in CI) | good (Node; browser isolation not available to the test runner) |
 | Dart byte helpers | `test/bridge/native_bytes_test.dart` | request container, zero-copy response view, free hook, RPC/error/push/string parse | good |
-| Dart backpressure | `test/bridge/backpressure_test.dart` | all strategies + cancellation, coalesced credits, drop-on-close | good |
+| Dart backpressure | `test/bridge/backpressure_test.dart` | `none`/`dropLatest`/`bufferDrop`/`batch` + cancellation | good |
 | Bridge config | `test/bridge_test.dart` | configure-before-use | minimal |
 | Flutter plugin stubs | `packages/native_internal/test/*` | default `getPlatformVersion` stubs | not meaningful |
 
@@ -90,11 +90,11 @@ tests in Chrome, a standard-Go release worker build, `flutter analyze`,
 |---|---|---|---|
 | D1 | P0 | `bridge_native` end-to-end against a real test dylib: async unary, `rpcUnary`, response free, cancel/timeout, error responses, `Init`/ready | this is the untested core contract; feasible in `flutter test` on macOS via `DynamicLibrary.open` |
 | D2 | P0 | `bridge_native.hotRaw`: packed call, cached lookup, non-zero status → exception, missing symbol → error | |
-| D3 | P0 | `bridge_native.rpcStream` + `backpressure.block`: credits flow and the Go producer gates | requires a test backend honoring `FlowFromContext` |
+| D3 | P1 | `bridge_native.rpcStream`: item ordering, cancel, backpressure transform | |
 | D4 | P0 | Allocator-contract leak check under cancel/timeout (repeated calls, assert stable memory / no double-free) | P1/P4 rely on timing, not a test |
 | D5 | P1 | `native_library`: missing/renamed symbol surfaces a clear error; hot symbols resolve dynamically | |
 | D6 | P1 | `transport`: unary error mapping, stream decode, envelope fallback when `supportsHotPath == false` | can use a fake `Bridge` once an interface seam exists |
-| D7 | P1 | `bridge_web`: browser integration for rpc/rpcStream/push/hot fallback and the framed global response routing (port dispatch, trailing Done, ring signals) | Chrome via `integration_test` harness; the Go protocol is covered by `web/*_test.go` and the benchmark, but the Dart bridge runtime is not |
+| D7 | P1 | `bridge_web`: browser integration for rpc/rpcStream/push/hot fallback and the port-routed global response path (port dispatch, trailing Done, ring signals) | Chrome via `integration_test` harness; the Go protocol is covered by `web/*_test.go` and the benchmark, but the Dart bridge runtime is not |
 | D8 | P2 | `backpressure`: high-throughput stress and concurrent pause/resume | |
 
 ### 3.3 Code generation (`cmd/protoc-gen-*`, `cmd/gen_*`)
@@ -225,5 +225,3 @@ Notes from implementation:
   installs it).
 - The protoc-plugin tests build a `CodeGeneratorRequest` in memory and call the
   plugin's `generateFile` directly — no `protoc` binary required.
-- The `FlowGate` was hardened for multiple concurrent waiters (client code only
-  needs a single producer, but the stronger guarantee is cheap and race-tested).

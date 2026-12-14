@@ -61,6 +61,12 @@ message Request {
 
 // Response
 message Response {
+  // request_port is the port of the Request this response answers. The web
+  // worker sets it so the bridge can route a response that arrives on the
+  // single global postMessage channel; native responses leave it unset (their
+  // ReceivePort already identifies the call).
+  int64 request_port = 12;
+
   oneof responses {
     Error error = 1;
     Done done = 6;

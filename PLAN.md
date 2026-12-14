@@ -165,38 +165,32 @@ no leaks under cancel/timeout tests from P0. → met
 
 ### P5 — Stream backpressure (pure Dart, both transports)
 
-Port nitro's four strategies onto the Dart stream layer (`rpcStream` / push stream):
+Port nitro's buffering strategies onto the Dart stream layer (`rpcStream` / push stream):
 
-- [x] `dropLatest`, `bufferDrop` (ring buffer), `block` (pause the Go producer via a
-      control push), `batch` (`batchMaxSize` — coalesce items before delivery).
+- [x] `dropLatest`, `bufferDrop` (ring buffer), `batch` (`batchMaxSize` — coalesce items before delivery).
       → `lib/bridge/backpressure.dart`: pure-Dart transformer applied above the
       transport (so identical on native and web). `dropLatest` = conflate (keep the
-      newest), `bufferDrop` = bounded ring buffer (drop oldest), `block` = lossless
-      bounded buffer that pauses the source, `batch` = flush at `batchMaxSize` or
-      `batchMaxDelay`. `none` is the pass-through default.
+      newest), `bufferDrop` = bounded ring buffer (drop oldest), `batch` = flush at
+      `batchMaxSize` or `batchMaxDelay`. `none` is the pass-through default.
 - [x] Strategy is per-stream opt-in (annotation/parameter on generated stream APIs).
       → generated Dart streaming methods take `{BackpressurePolicy? backpressure}`
       and forward it through `Transport.stream` → `Bridge.rpcStream`
-- [x] `block` requires a Go-side consumer signal — implement via a control `Request`
-      over the existing envelope (no wire format change).
-      → reserved `RpcRequest` path `/godash.flow/Credit` intercepted in `rpc.Call`
-      (never reaches the dispatcher); `rpc.FlowGate` + `rpc.FlowFromContext` let a
-      streaming handler `Acquire` credits before producing each item. Gates start
-      **unbounded** (so handlers may call `Acquire` unconditionally without
-      deadlocking); the first credit grant switches the gate to bounded mode and
-      becomes its window, and later grants add. Dart grants credits as the consumer
-      drains (`Bridge._sendFlowCredit`) on both transports; grants that arrive
-      before the stream request are buffered and applied on registration.
+- [ ] ~~`block` requires a Go-side consumer signal~~ — **removed.** The lossless
+      `block` strategy and its `rpc.FlowGate` credit signal (reserved
+      `/godash.flow/Credit` control request) were deleted: no application used
+      them, and the gate was allocated for every RPC, including unary calls. The
+      remaining strategies are `dropLatest`, `bufferDrop`, `batch` and `none`.
+      `PLAN.md` history: the original design paused the Dart source and turned
+      drained slots into credits that a Go handler consumed via
+      `rpc.FlowFromContext(ctx).Acquire(ctx)`.
 
-Acceptance: backpressure unit tests for all four strategies on both native and web bridges.
+Acceptance: backpressure unit tests for the strategies on both native and web bridges.
 → met: the strategies are transport-agnostic pure Dart (`test/bridge/backpressure_test.dart`
-covers all four + `none` + cancellation), and the Go credit gate is covered by
-`rpc/flow_test.go` including the end-to-end control-request path.
+covers `none`, `dropLatest`, `bufferDrop`, `batch` and cancellation).
 
 Note (deviation): nitro implements backpressure on the native producer; godash
-implements the buffering at the shared Dart stream layer, with the Go `FlowGate`
-as the opt-in lossless `block` signal. Handlers that never call `FlowFromContext`
-are unaffected.
+implements the buffering at the shared Dart stream layer. There is no Go-side
+signal after the removal of `block`.
 
 ### P6 — SharedArrayBuffer on web (opt-in)
 
@@ -236,11 +230,10 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
 
 - [x] SAB reader: `SharedRingReader.readBytes` is a view over the
       `SharedArrayBuffer` on both web compilers, but `drain()` released every
-      slot before the caller parsed the frames. Add `drainEach()`, which parses
-      a frame before consuming its slot; `drain()` now copies.
-- [x] `Backpressure.block` credit coalescing: it sent one unary control RPC
-      (including a new `MessageChannel` on web) per drained item. Grant once per
-      event-loop turn instead, dropping a pending grant when the stream ends.
+      slot before the caller parsed the frames. `drainEach()` parses a frame
+      before consuming its slot. The test-only `drain()` was later removed.
+- [x] ~~`Backpressure.block` credit coalescing~~ — **obsolete.** The `block`
+      strategy and the credit path were removed (see P5).
 - [x] `rpc.CallSink`: marshal each response into one reused buffer (on wasm the
       per-response `MarshalVT` allocation caused the dominant GC cost) and hand
       it to a synchronous sink; the web worker uses it. `Call` keeps its
@@ -261,15 +254,17 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
       to ~2.0 µs, but end-to-end long SAB streams regressed (~1.16 ms →
       ~1.25 ms) because the faster producer triggered more full-ring envelope
       fallbacks. Reverted.
-- [x] Global response channel: every worker response now goes over the worker's
-      single global `postMessage`, framed as `[int64 LE port][Response]`, and a
-      bare number is a shared-ring signal carrying the port. The bridge routes
-      unary completions and stream frames by port, so a request no longer
-      transfers a `MessageChannel` (unary −8% p50, SAB mean −11%). Port 0 is
-      global (startup Done, pushes, parse errors); request ports start at 1.
-      `rpc.CallSink` writes the header (`rpc/frame.go`), `web/frame.go` frames
-      worker-built Done/error/push messages, and
-      `lib/bridge/response_frame.dart` decodes it.
+- [x] Global response channel: every worker response goes over the worker's
+      single global `postMessage`, and a bare number is a shared-ring signal
+      carrying the port. The bridge routes unary completions and stream frames
+      by port, so a request no longer transfers a `MessageChannel` (unary −8%
+      p50, SAB mean −11%). Port 0 is global (startup Done, pushes, parse
+      errors); request ports start at 1.
+      Follow-up: the initial `[int64 LE port][Response]` header was replaced by
+      the `Response.request_port` protobuf field. It carries the same
+      information without a cross-language framing contract, the dart2js
+      `ByteData.getInt64` workaround, or a hand-written protobuf scan for
+      malformed requests.
 
 ## Target ownership & allocator rules (after P1/P4)
 
@@ -302,6 +297,6 @@ Follow-up from a main-thread/worker IO investigation (measured deltas in
 | P3 Typed hot-path C exports | done (`godash.hot` + packed `void*` ABI; hot mean ~0.5 µs) |
 | follow-up: remove ffigen | done (hand-written dynamic `native_library.dart`) |
 | P4 Request ownership transfer | done (zero-copy request parse; no `C.GoBytes`) |
-| P5 Stream backpressure | done (pure-Dart strategies + `rpc.FlowGate` credit signal) |
+| P5 Stream backpressure | done (pure-Dart `dropLatest`/`bufferDrop`/`batch`; lossless `block` + `FlowGate` **removed** as unused) |
 | P6 SharedArrayBuffer (opt-in) | done (per-stream ring + fallback; ~14–18% faster web streams) |
-| P7 Web worker response hot path | done (CallSink/reused marshal buffer, buffered relay, readiness completer, SAB reader fix, credit coalescing, global response channel) |
+| P7 Web worker response hot path | done (CallSink/reused marshal buffer, buffered relay, readiness completer, SAB reader fix, global response channel with `Response.request_port`) |

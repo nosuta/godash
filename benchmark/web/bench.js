@@ -4,9 +4,9 @@
 // - the worker posts a global Done once it is up,
 // - each call posts [view] (plus an optional ring descriptor) and transfers
 //   only the request ArrayBuffer,
-// - responses arrive on the worker's single global channel, framed as
-//   [int64 LE port][Response]; a bare number is a shared-ring signal for that
-//   port, ending with a Done frame.
+// - responses arrive on the worker's single global channel; each Response
+//   carries its request port in the request_port field (12), and a bare number
+//   is a shared-ring signal for that port, ending with a Done response.
 //
 // `mode` selects the measured path:
 // - unary  (default): one request/one response per iteration (envelope),
@@ -28,7 +28,7 @@ const COUNT = Number(params.get('count') ?? 4);
 // streams.
 const SLOTS = Number(params.get('slots') ?? (COUNT + 1));
 const ECHO_PATH = '/bench.EchoService/Echo';
-const GATED_STREAM_PATH = '/bench.EchoService/GatedStream';
+const STREAM_PATH = '/bench.EchoService/Stream';
 
 function makePayload(size) {
   const b = new Uint8Array(size);
@@ -74,10 +74,56 @@ function encodeEchoRequest(port, payload) {
   return encodeRpcRequest(port, ECHO_PATH, payload);
 }
 
-// The worker posts every response on its single global channel: a binary frame
-// is [little-endian int64 port][Response], and a bare number is a shared-ring
-// signal carrying the port. Route both to the handler registered for that port.
+// The worker posts every response on its single global channel: a binary
+// message is an encoded Response with the call's port in request_port (field
+// 12, a varint), and a bare number is a shared-ring signal carrying the port.
+// Route both to the handler registered for that port.
 const pending = new Map();
+
+// responsePort finds request_port in an encoded Response. It mirrors the
+// minimal protobuf decoding used elsewhere in this dependency-free harness
+// (field 12, wire type 0). It returns 0 when the field is absent.
+function responsePort(bytes) {
+  let i = 0;
+  while (i < bytes.length) {
+    let tag = 0;
+    let shift = 0;
+    let b;
+    do {
+      b = bytes[i++];
+      tag += (b & 0x7f) * Math.pow(2, shift);
+      shift += 7;
+    } while (b & 0x80);
+    const field = Math.floor(tag / 8);
+    const wire = tag & 7;
+    if (wire === 0) {
+      let value = 0;
+      shift = 0;
+      do {
+        b = bytes[i++];
+        value += (b & 0x7f) * Math.pow(2, shift);
+        shift += 7;
+      } while (b & 0x80);
+      if (field === 12) return value;
+    } else if (wire === 1) {
+      i += 8;
+    } else if (wire === 2) {
+      let length = 0;
+      shift = 0;
+      do {
+        b = bytes[i++];
+        length += (b & 0x7f) * Math.pow(2, shift);
+        shift += 7;
+      } while (b & 0x80);
+      i += length;
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      return 0;
+    }
+  }
+  return 0;
+}
 
 function installRouter(worker) {
   worker.onmessage = (event) => {
@@ -86,8 +132,8 @@ function installRouter(worker) {
     if (typeof data === 'number') {
       port = data;
     } else if (data instanceof Uint8Array) {
-      if (data.byteLength < 8) return;
-      port = new DataView(data.buffer, data.byteOffset, 8).getInt32(0, true);
+      if (data.byteLength === 0) return;
+      port = responsePort(data);
     } else {
       return;
     }
@@ -224,9 +270,9 @@ async function main() {
     const port = nextPort++;
     switch (MODE) {
       case 'stream':
-        return streamOnce(worker, port, encodeRpcRequest(port, GATED_STREAM_PATH, streamPayload), COUNT);
+        return streamOnce(worker, port, encodeRpcRequest(port, STREAM_PATH, streamPayload), COUNT);
       case 'sab':
-        return streamOnceSab(worker, port, encodeRpcRequest(port, GATED_STREAM_PATH, streamPayload), COUNT, SLOTS, 64);
+        return streamOnceSab(worker, port, encodeRpcRequest(port, STREAM_PATH, streamPayload), COUNT, SLOTS, 64);
       default:
         return rpcOnce(worker, port, encodeEchoRequest(port, payload));
     }

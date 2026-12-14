@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/nosuta/godash/v2/pb"
@@ -38,12 +37,6 @@ type rpc struct {
 	reversePending map[int64]chan []byte
 	reverseMu      sync.Mutex
 	reverseID      int64
-	// flowGates holds per-stream credit gates keyed by the stream port.
-	flowGates map[int64]*FlowGate
-	// pendingFlowCredits holds credit grants that arrived before the stream's
-	// gate was registered, keyed by stream port.
-	pendingFlowCredits map[int64]int
-	flowMu             sync.Mutex
 	// inflight tracks in-flight requests (keyed by port) for the completion
 	// timing log and the slow-RPC watchdog. Guarded by mu.
 	inflight map[int64]inflightRequest
@@ -57,12 +50,10 @@ func RPC() *rpc {
 		return instance
 	}
 	instance = &rpc{
-		cancels:            make(map[int64]context.CancelFunc, 0),
-		reversePending:     make(map[int64]chan []byte),
-		flowGates:          make(map[int64]*FlowGate),
-		pendingFlowCredits: make(map[int64]int),
-		inflight:           make(map[int64]inflightRequest),
-		warnedSlow:         make(map[int64]bool),
+		cancels:        make(map[int64]context.CancelFunc, 0),
+		reversePending: make(map[int64]chan []byte),
+		inflight:       make(map[int64]inflightRequest),
+		warnedSlow:     make(map[int64]bool),
 	}
 	pb.SetReverseCallFn(instance.ReverseCall)
 	pb.SetPushFn(instance.Push)
@@ -202,10 +193,10 @@ func (r *rpc) Call(ctx context.Context, req *pb.Request) chan []byte {
 // calling goroutine, invokes sink for each encoded response, and returns when
 // the handler finishes (or the sink reports an error).
 //
-// Each buffer begins with ResponseHeaderBytes of little-endian port followed by
-// the encoded Response (see frame.go). sink must consume the bytes before
-// returning: CallSink reuses one marshal buffer across the responses of a
-// request, which avoids the per-response allocation and the GC pressure it
+// Each response carries the request port in Response.request_port so the web
+// worker's single global channel can route it. sink must consume the bytes
+// before returning: CallSink reuses one marshal buffer across the responses of
+// a request, which avoids the per-response allocation and the GC pressure it
 // causes on wasm. Copying the bytes (a ring write or postMessage) is enough.
 func (r *rpc) CallSink(ctx context.Context, req *pb.Request, sink func([]byte) error) error {
 	select {
@@ -216,8 +207,9 @@ func (r *rpc) CallSink(ctx context.Context, req *pb.Request, sink func([]byte) e
 	port := req.Port
 	var scratch []byte
 	return r.dispatch(ctx, req, func(resp *pb.Response) error {
+		resp.RequestPort = port
 		var err error
-		scratch, err = appendResponse(scratch[:0], port, resp)
+		scratch, err = appendResponse(scratch[:0], resp)
 		if err != nil {
 			// Skip an unencodable response; the next one can still reuse the
 			// scratch buffer.
@@ -248,7 +240,6 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 	r.inflight[req.Port] = info
 	r.mu.Unlock()
 	defer func() {
-		var remained []int64
 		r.mu.Lock()
 		if cancel, ok := r.cancels[req.Port]; ok {
 			cancel()
@@ -256,8 +247,13 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 		}
 		delete(r.inflight, req.Port)
 		delete(r.warnedSlow, req.Port)
-		for k := range r.cancels {
-			remained = append(remained, k)
+		var remained []int64
+		if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+			// Only collect the port list when the debug log is actually
+			// emitted; building it is per-request work on the hot path.
+			for k := range r.cancels {
+				remained = append(remained, k)
+			}
 		}
 		r.mu.Unlock()
 		slog.Debug("remained ports in cancels", "list", remained)
@@ -304,26 +300,17 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 		}
 	case *pb.Request_RpcRequest:
 		slog.Debug("request: rpc", "path", v.RpcRequest.Path)
-		// Reserved control path: the Dart block-backpressure strategy
-		// grants producer credits here. Never reaches the dispatcher.
-		if v.RpcRequest.Path == FlowCreditPath {
-			r.receiveFlowCredit(v.RpcRequest.Payload)
-			break
-		}
 		if handleRPC == nil {
 			sendErr(fmt.Errorf("RPC handler not set"), 500)
 			break
 		}
-		gate := newFlowGate()
-		r.registerFlowGate(req.Port, gate)
-		rpcCtx := withFlowGate(ctx, gate)
 		// A small buffer lets the handler produce the next frame while the
 		// relay marshals and hands the previous one to the sink. The measured
 		// win is ~6-18% on short web streams; it is bounded so a stalled
 		// consumer cannot let the handler run arbitrarily far ahead.
 		rpcCh := make(chan *pb.Response, 8)
 		go func() {
-			handleRPC(rpcCtx, v.RpcRequest, rpcCh)
+			handleRPC(ctx, v.RpcRequest, rpcCh)
 			close(rpcCh)
 		}()
 		var emitErr error
@@ -340,7 +327,6 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 				break
 			}
 		}
-		r.unregisterFlowGate(req.Port, gate)
 		if emitErr != nil {
 			return emitErr
 		}
@@ -352,27 +338,6 @@ func (r *rpc) dispatch(ctx context.Context, req *pb.Request, emit func(*pb.Respo
 		sendErr(err, 500)
 	}
 	return nil
-}
-
-// requestObserver is an optional hook a frontend installs to attribute work to
-// the request being dispatched. Web heap diagnostics use it to label a memory
-// peak with the RPC path that was active. It must never block.
-var requestObserver atomic.Pointer[func(kind, path string)]
-
-// SetRequestObserver installs a callback run at the start of dispatch for every
-// request. Passing nil removes it.
-func SetRequestObserver(fn func(kind, path string)) {
-	if fn == nil {
-		requestObserver.Store(nil)
-		return
-	}
-	requestObserver.Store(&fn)
-}
-
-func observeRequest(kind, path string) {
-	if fn := requestObserver.Load(); fn != nil {
-		(*fn)(kind, path)
-	}
 }
 
 // requestMeta labels a request for the completion timing log and the slow-RPC

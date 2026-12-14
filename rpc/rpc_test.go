@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"log/slog"
 	"os"
@@ -78,10 +77,6 @@ func resetForTest(t *testing.T) *rpc {
 	r.pusher = nil
 	r.cancels = make(map[int64]context.CancelFunc)
 	r.mu.Unlock()
-	r.flowMu.Lock()
-	r.flowGates = make(map[int64]*FlowGate)
-	r.pendingFlowCredits = make(map[int64]int)
-	r.flowMu.Unlock()
 	entryPoint = nil
 	handleRPC = nil
 	t.Cleanup(func() {
@@ -346,13 +341,10 @@ func TestCallSinkStreamOrdering(t *testing.T) {
 		t.Fatalf("expected %d responses, got %d", n, len(got))
 	}
 	for i, b := range got {
-		if len(b) < ResponseHeaderBytes {
-			t.Fatalf("response %d: frame is %d bytes, want at least %d", i, len(b), ResponseHeaderBytes)
+		resp := parseResponse(t, b)
+		if resp.GetRequestPort() != 9 {
+			t.Fatalf("response %d: port = %d, want 9", i, resp.GetRequestPort())
 		}
-		if port := int64(binary.LittleEndian.Uint64(b[:ResponseHeaderBytes])); port != 9 {
-			t.Fatalf("response %d: port = %d, want 9", i, port)
-		}
-		resp := parseResponse(t, b[ResponseHeaderBytes:])
 		if resp.GetRpcResponse() == nil {
 			t.Fatalf("response %d is not RpcResponse: %+v", i, resp)
 		}

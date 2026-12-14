@@ -450,6 +450,11 @@ func (*Request_ReverseResponse) isRequest_Requests() {}
 // Response
 type Response struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// request_port is the port of the Request this response answers. The web
+	// worker sets it so the bridge can route a response that arrives on the
+	// single global postMessage channel; native responses leave it unset (their
+	// ReceivePort already identifies the call).
+	RequestPort int64 `protobuf:"varint,12,opt,name=request_port,json=requestPort,proto3" json:"request_port,omitempty"`
 	// Types that are valid to be assigned to Responses:
 	//
 	//	*Response_Error
@@ -489,6 +494,13 @@ func (x *Response) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Response.ProtoReflect.Descriptor instead.
 func (*Response) Descriptor() ([]byte, []int) {
 	return file_core_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Response) GetRequestPort() int64 {
+	if x != nil {
+		return x.RequestPort
+	}
+	return 0
 }
 
 func (x *Response) GetResponses() isResponse_Responses {
@@ -759,8 +771,9 @@ const file_core_proto_rawDesc = "" +
 	"rpcRequest\x12@\n" +
 	"\x10reverse_response\x18\v \x01(\v2\x13.pb.ReverseResponseH\x00R\x0freverseResponseB\n" +
 	"\n" +
-	"\brequests\"\xb0\x01\n" +
+	"\brequests\"\xd3\x01\n" +
 	"\bResponse\x12!\n" +
+	"\frequest_port\x18\f \x01(\x03R\vrequestPort\x12!\n" +
 	"\x05error\x18\x01 \x01(\v2\t.pb.ErrorH\x00R\x05error\x12\x1e\n" +
 	"\x04done\x18\x06 \x01(\v2\b.pb.DoneH\x00R\x04done\x12\x1e\n" +
 	"\x04push\x18\a \x01(\v2\b.pb.PushH\x00R\x04push\x124\n" +

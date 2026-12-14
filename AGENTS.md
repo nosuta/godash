@@ -16,8 +16,13 @@ view and `PLAN.md` for the performance roadmap.
   Change the generator instead (`cmd/*`). Bridge runtime files under `lib/bridge`
   and many Go packages say `Code as template. DO NOT EDIT.` — they are shipped to
   projects, so treat them as source-of-truth but be deliberate.
+- **Performance changes need evidence.** A micro-optimization, and especially a
+  change to a cross-language protocol or another duplicated invariant, must show
+  a measured win (app-level, or ≥10% on `benchmark/RESULTS.md` for the affected
+  path) and gain a test that would catch a one-sided change. Prefer deleting an
+  unused path over optimizing it.
 - Keep the envelope wire format (`proto/core.proto`) backward compatible: never
-  renumber fields or change oneof semantics.
+  renumber fields or change oneof semantics; adding a field is allowed.
 - No ffigen. Do not reintroduce `ffigen_config.yaml`, `exported.h`, or a
   generated `native_library.g.dart`. Bindings are dynamic (see below).
 - Prefer the existing patterns and libraries; do not add dependencies without a
@@ -159,20 +164,14 @@ preamble (`void* message; int size;`).
 - Strategies live in `lib/bridge/backpressure.dart` (pure Dart, applied above the
   transport), so native and web share one implementation. Do not push buffering
   logic into a single transport.
-- `Backpressure.block` is the only lossless strategy: it pauses the source and
-  reports drained slots via `onDemand`, which `Bridge._sendFlowCredit` turns into
-  a credit grant over the reserved `RpcRequest` path `/godash.flow/Credit`.
-- That path is intercepted in `rpc.Call` **before** `handleRPC`; it must never
-  reach an application handler. `rpc.FlowFromContext` exposes the per-stream
-  `FlowGate`; handlers opt in by calling `Acquire`. Gates start **unbounded**
-  (Acquire is a no-op) and switch to bounded on the first credit grant, so a
-  handler can call `Acquire` unconditionally. Handlers that don't are unaffected.
-  The Dart and Go constants must stay in sync
-  (`kFlowCreditPath` / `rpc.FlowCreditPath`).
-- The credit payload is little-endian: `[port int64][credits int32]` (12 bytes).
-- Credits for a not-yet-registered stream port are buffered and applied when the
-  stream's gate is registered (the control request and the stream request may be
-  dispatched in either order).
+- The strategies are `dropLatest` (conflate), `bufferDrop` (bounded ring, drop
+  oldest) and `batch` (coalesce by size or delay), plus `none`.
+- There is deliberately **no lossless `block` strategy**. It required a Go-side
+  credit protocol for every stream (`FlowGate`, the reserved
+  `/godash.flow/Credit` control path, buffered pre-registration credits), which
+  allocated a gate per RPC and had no consumer. Do not reintroduce it without an
+  app that needs lossless delivery and a measured reason; `bufferDrop` with a
+  bound sized for the consumer is the intended answer.
 
 ### 6. Web shared-memory contract (P6, opt-in)
 
@@ -181,19 +180,21 @@ preamble (`void* message; int size;`).
   isolated (`web.window.crossOriginIsolated` + `SharedArrayBuffer` exposed).
   Otherwise it warns and keeps the transferable envelope. Never make SAB the
   default and never assume it is available.
-- Layout is shared between `web/shared.go` and `lib/bridge/shared_ring.dart`:
+- Layout is shared between `web/layout.go` and `lib/bridge/shared_ring.dart`:
   a 16-byte control region (`int32` frame counter at offset 0, atomic) followed
   by `slots` frames of `slotBytes`; each frame is a little-endian `int32` length
-  plus payload. Change both sides together.
+  plus payload. The constants are also recorded in
+  `web/shared_ring_layout.json`, which `web/ring_layout_test.go` and
+  `test/bridge/ring_layout_test.dart` both check: change all three together.
 - Exactly one worker goroutine owns a ring (single producer); Dart is the single
   consumer. The producer updates the frame counter with `Atomics.add` only after
   writing the payload; the consumer copies the frame out and then `Atomics.sub`.
 - Fallback is mandatory: a frame larger than `slotBytes - 4`, or any frame
-  written while `used == slots`, goes out as a framed binary envelope. Because
-  the worker emits exactly one message per frame (numeric signal for a ring
-  frame, binary envelope otherwise) in order, and Dart drains only on numeric
-  signals, mixed SAB/envelope framing preserves ordering. Do not drain the ring
-  on byte messages.
+  written while `used == slots`, goes out as a transferable binary envelope.
+  Because the worker emits exactly one message per frame (numeric signal for a
+  ring frame, binary envelope otherwise) in order, and Dart drains only on
+  numeric signals, mixed SAB/envelope framing preserves ordering. Do not drain
+  the ring on byte messages.
 - A `SharedArrayBuffer` is never transferred (it is shared by reference); the
   request `ArrayBuffer` is the only transferable.
 - Streaming only: `rpcUnsafe`/unary never allocates a ring.
@@ -209,27 +210,26 @@ preamble (`void* message; int size;`).
   Do not reintroduce a `MessageChannel` per request; `Bridge.rpcUnsafe` and
   `Bridge.rpcStream` only post the request `[bytes]` (plus the optional ring
   descriptor `sab, slots, slotBytes`) and transfer the request `ArrayBuffer`.
-- Every binary frame is `[int64 little-endian port][Response]`. `rpc.CallSink`
-  writes the header in front of its reused marshal buffer (`rpc/frame.go`,
-  `lib/bridge/response_frame.dart`, `web/frame.go` must agree); `rpc.Call`
-  (native) does not frame.
-- dart2js (the DDC `godash web run` server) has no `ByteData.getInt64`/
-  `setInt64` ("Int64 accessor not supported by dart2js"). Decode/encode the
-  port header and the flow-credit port as two little-endian 32-bit halves;
-  request ports stay below 2^53. dart2wasm supports 64-bit accessors, so only
-  the DDC path catches this. Run
-  `flutter test --platform chrome test/bridge/response_frame_test.dart` when
-  touching the framing.
+- Every response carries the call's port in `Response.request_port`
+  (`proto/core.proto`). `rpc.CallSink` stamps it on each handler response; the
+  worker stamps the frames it builds itself (Done, errors) and leaves it unset
+  (0) for pushes. `rpc.Call` (native) does not set it: the ReceivePort already
+  identifies the call.
 - A bare number is a shared-ring signal carrying the request port; Dart drains
   only that stream's ring. An envelope fallback for the same stream is the
-  framed binary message, sent in order on the same channel.
+  binary message, sent in order on the same channel.
 - Port 0 is global: the startup Done (which triggers Init), pushes, and worker
   parse errors. Request ports start at 1.
 - `Bridge._pendingUnary` is keyed by port; a completed unary response is
   followed by a trailing Done on the same port, which is dropped via
   `_closedPorts`. Init and Cancel emit only Done, so they have no trailing Done.
 - The request/response protocol is internal to the bridge and worker; they ship
-  together (the worker URL is versioned). Keep the framing constants in sync.
+  together (the worker URL is versioned). A request the worker cannot decode is
+  reported on port 0 (global/fatal); do not add a hand-written protobuf scan to
+  attribute a malformed frame.
+- The request port is a protobuf field, not an out-of-band header: do not add a
+  second framing layer, and do not use 64-bit `ByteData` accessors in shared
+  bridge code (dart2js does not support them; `fixnum.Int64` does).
 
 ## Code generation pipeline
 
@@ -250,6 +250,24 @@ Wiring scans go/pb:
 When testing generators without a scaffolded project: run protoc with
 `-I <project>/proto -I <godash>/proto`, then inspect and (ideally) compile the
 output. `cmd/godash/wiring_gen_test.go` covers the wiring renderers.
+
+### Regenerating this repository's `pb/`
+
+`pb/` and `lib/pb/` are generated from `proto/core.proto` (there is no
+Makefile):
+
+- `protoc -I proto --go_out=<tmp> --go_opt=module=github.com/nosuta/godash/v2 proto/core.proto`
+  → `pb/core.pb.go`; keep the generated header and insert `//go:build !js`
+  after `// source: core.proto`.
+- `protoc -I proto --go-lite_out=<tmp> --go-lite_opt=module=github.com/nosuta/godash/v2,features=marshal+unmarshal+size+equal+clone proto/core.proto`
+  → `pb/core_lite.go`; insert `//go:build js` before `package pb`.
+- `protoc -I proto --dart_out=lib/pb proto/core.proto` → `lib/pb/core.pb*.dart`.
+  The committed files were produced by `protoc_plugin 25.0.0`; newer 25.x
+  releases reformat the whole file, so keep the version that matches the
+  current style when the diff should stay minimal.
+
+`cmd/gen_marshal_std` regenerates `pb/marshal_std_gen.go` only when the message
+set changes. Never hand-edit any of these files.
 
 ## Gotchas (hard-won)
 
@@ -319,7 +337,10 @@ See `RELEASING.md` for the full checklist. Critical couplings:
 
 Tracked in `PLAN.md`: P0 (tests), P1 (response zero-copy + allocator contract),
 P3 (hot path), the ffigen removal, P4 (request ownership transfer), P5 (stream
-backpressure) and P6 (opt-in SharedArrayBuffer on web) are **done**. P2 (sync
-unary) was later **removed** (it froze the UI on slow handlers). Update both the
-phase checkboxes and the status table there, and record benchmark deltas in
-`benchmark/RESULTS.md`.
+backpressure: `dropLatest`/`bufferDrop`/`batch`; the lossless `block` strategy
+was removed as unused) and P6 (opt-in SharedArrayBuffer on web) are **done**. P2
+(sync unary) was later **removed** (it froze the UI on slow handlers). P7's
+global response channel now carries the port in `Response.request_port` instead
+of an out-of-band header, and its block-credit optimization went away with
+`block`. Update both the phase checkboxes and the status table there, and record
+benchmark deltas in `benchmark/RESULTS.md`.

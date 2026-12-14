@@ -20,13 +20,11 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:godash/bridge/backpressure.dart';
 import 'package:godash/bridge/native_bytes.dart';
 import 'package:godash/bridge/native_library.dart';
 import 'package:godash/pb/core.pb.dart';
 
 const _echoPath = '/bench.EchoService/Echo';
-const _gatedStreamPath = '/bench.EchoService/GatedStream';
 
 bool _goAvailable() {
   try {
@@ -153,65 +151,7 @@ void main() {
         reason: 'RSS grew by $growth bytes over $iterations async calls',
       );
     });
-
-    test('block backpressure gates a Go streaming producer', () async {
-      final receive = ReceivePort();
-      final port = receive.sendPort.nativePort;
-      final raw = StreamController<Response>();
-      receive.listen((msg) {
-        final resp = responseFromPointerAddress(msg as int);
-        if (resp.hasDone()) {
-          receive.close();
-          raw.close();
-          return;
-        }
-        raw.add(resp);
-      });
-
-      // Seed the block window before the stream request so the gate starts
-      // bounded at 1 (an unseeded gate is unbounded and never gates).
-      await _sendCredit(lib, port, 1);
-
-      final req = Request(
-        rpcRequest: RpcRequest(
-          path: _gatedStreamPath,
-          payload: Uint8List.fromList([4]),
-        ),
-        port: Int64(port),
-      );
-      final payload = bytesToBytesContainerPointer(req.writeToBuffer());
-      lib.RPC(port, payload);
-      freeBytesContainerPointer(payload);
-
-      var creditsSent = 0;
-      final out = applyBackpressure(
-        raw.stream,
-        const BackpressurePolicy.block(bufferSize: 1),
-        onDemand: (credits) {
-          creditsSent += credits;
-          unawaited(_sendCredit(lib, port, credits));
-        },
-      );
-      final items = await out
-          .map((r) => r.rpcResponse.payload.single)
-          .toList()
-          .timeout(const Duration(seconds: 10));
-
-      expect(items, [0, 1, 2, 3]);
-      expect(creditsSent, greaterThan(0));
-    });
   }, skip: _skipReason);
-}
-
-Future<void> _sendCredit(NativeLibrary lib, int streamPort, int credits) async {
-  final payload = Uint8List(12);
-  final view = ByteData.sublistView(payload);
-  view.setInt64(0, streamPort, Endian.little);
-  view.setInt32(8, credits, Endian.little);
-  await _rpcAsync(
-    lib,
-    Request(rpcRequest: RpcRequest(path: kFlowCreditPath, payload: payload)),
-  );
 }
 
 Future<Response> _rpcAsync(NativeLibrary lib, Request req) {

@@ -3,8 +3,13 @@
 import 'dart:typed_data';
 
 /// Bytes reserved for the shared ring control region. Must match
-/// `sharedPayloadBase` in `web/shared.go`.
+/// `sharedPayloadBase` in `web/shared.go`; `test/bridge/ring_layout_test.dart`
+/// checks both against `web/shared_ring_layout.json`.
 const int kSharedRingControlBytes = 16;
+
+/// Offset of the atomic unread-frame counter inside the control region. Must
+/// match `sharedUsedOffset` in `web/shared.go`.
+const int kSharedRingUsedOffset = 0;
 
 /// Bytes of length prefix in front of every frame. Must match
 /// `sharedFrameHeader` in `web/shared.go`.
@@ -33,21 +38,16 @@ abstract interface class SharedRingMemory {
   Uint8List readBytes(int byteOffset, int length);
 }
 
-/// Reads framed responses published by the Go worker into a
+/// Reads messages published by the Go worker into a
 /// single-producer/single-consumer shared ring.
 ///
-/// A slot holds the same framed bytes the envelope path posts:
-/// `[int64 LE port][Response]` (see `rpc.CallSink` and [decodeResponseFrame] in
-/// `response_frame.dart`). The header is not stripped here, so callers must
-/// decode a drained frame with `decodeResponseFrame` instead of parsing it as a
-/// bare `Response`.
-///
-/// The producer (Go) owns the write cursor and the consumer (Dart) owns the
-/// read cursor, so the only shared state is the atomic frame count. Frames too
-/// large for a slot, and frames published while the ring is full, fall back to
-/// the transferable envelope on the same `MessagePort`; the worker emits
-/// exactly one message per frame, in order, so draining only on numeric signals
-/// preserves ordering with those fallbacks.
+/// A slot holds an encoded `pb.Response` (the request port is its
+/// `request_port` field, see `rpc.CallSink`). The producer (Go) owns the write
+/// cursor and the consumer (Dart) owns the read cursor, so the only shared
+/// state is the atomic frame count. Frames too large for a slot, and frames
+/// published while the ring is full, fall back to the binary envelope on the
+/// same channel; the worker emits exactly one message per frame, in order, so
+/// draining only on numeric signals preserves ordering with those fallbacks.
 class SharedRingReader {
   SharedRingReader({
     required this.memory,
@@ -68,8 +68,8 @@ class SharedRingReader {
   /// Drains all frames currently published, delivering each frame to [onFrame]
   /// before its slot is released back to the producer.
   ///
-  /// This is the safe hot path: [onFrame] must consume (parse or copy) the
-  /// frame because the returned bytes may be a view over shared memory, and
+  /// This is the hot path: [onFrame] must consume (parse or copy) the frame
+  /// because the returned bytes may be a view over shared memory, and
   /// [memory.consume] allows the worker to overwrite the slot immediately
   /// afterwards. Parsing a protobuf response inside [onFrame] is safe because
   /// the generated parser copies byte fields into Dart-owned memory.
@@ -85,17 +85,5 @@ class SharedRingReader {
         memory.consume();
       }
     }
-  }
-
-  /// Drains all frames currently published, in order.
-  ///
-  /// Each frame is copied out of the ring, so the results stay valid after the
-  /// slots are released. Prefer [drainEach] on the hot path: it avoids the copy
-  /// and the result list by delivering each frame while its slot is still owned
-  /// by the consumer.
-  List<Uint8List> drain() {
-    final frames = <Uint8List>[];
-    drainEach((frame) => frames.add(Uint8List.fromList(frame)));
-    return frames;
   }
 }

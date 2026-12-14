@@ -70,7 +70,7 @@ SharedRingReader createSharedRingReader(
 
 class _JsSharedRingMemory implements SharedRingMemory {
   _JsSharedRingMemory(this._buffer, {required int totalBytes})
-      : _counter = _Int32View(_buffer, 0, 1),
+      : _counter = _Int32View(_buffer, kSharedRingUsedOffset, 1),
         _data = _DataView(_buffer, 0, totalBytes);
 
   final JSObject _buffer;

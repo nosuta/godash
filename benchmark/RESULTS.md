@@ -244,9 +244,8 @@ from the current tree.
 Re-measured after the P7 changes (2026-12-11): the web worker now marshals each
 response into one reused buffer and hands it to the sink through
 `rpc.CallSink` (no per-frame `[]byte` allocation, one fewer channel/goroutine),
-the handler-to-relay channel is buffered by 8, `Backpressure.block` coalesces
-its credit grants per event-loop turn, and `SharedRingReader` parses frames
-before releasing their slot. Same machine/session A/B against the pre-P7
+the handler-to-relay channel is buffered by 8, and `SharedRingReader` parses
+frames before releasing their slot. Same machine/session A/B against the pre-P7
 worker (commit `10defa4`), standard Go wasm, headless Chrome, n=800 after 80
 warmup, 64 B payload, 4 frames per stream. Three alternating pairs; medians:
 
@@ -269,14 +268,15 @@ Notes:
 - Unary is dominated by the worker round trip and per-call `MessageChannel`;
   buffer reuse does not move it. The global response channel below removes the
   per-call channel.
-- `Backpressure.block` previously sent one full unary credit RPC per drained
-  item (a new `MessageChannel` on web). Credits are now coalesced into one
-  grant per event-loop turn; unit tests cover the coalescing and the
-  drop-on-close case.
+- `Backpressure.block` (removed after P7) previously sent one full unary credit
+  RPC per drained item (a new `MessageChannel` on web). The P7 change coalesced
+  them into one grant per event-loop turn; the whole strategy and its credit
+  path were later deleted as unused.
 - The SAB reader fix is a correctness change, not a speed change: `readBytes`
   returns a view over shared memory on both web compilers, so the old `drain()`
   could let the producer overwrite a frame between `consume()` and the parse.
-  `drainEach` parses before releasing the slot; `drain()` now copies.
+  `drainEach` parses before releasing the slot. The test-only `drain()` was
+  later removed.
 - Rejected micro-optimization: caching `Atomics.load/add` and lazily caching a
   `Uint8Array` per ring slot reduced an isolated ring write from ~4.5 µs to
   ~2.0 µs, but a 200-frame SAB stream did **not** improve end-to-end (~1.16 ms
@@ -297,9 +297,9 @@ go run ./benchmark/web/driver --dir benchmark/web --n 300 --mode sab --count 200
 ### P7b — Global response channel
 
 Re-measured after routing every worker response over the worker's single global
-channel: a request no longer transfers a `MessageChannel`, each binary response
-is `[int64 LE port][Response]`, and a bare number is a shared-ring signal
-carrying the port. Same harness and same-session A/B against the P7 worker
+channel: a request no longer transfers a `MessageChannel`, every response
+carries the request port, and a bare number is a shared-ring signal carrying
+the port. Same harness and same-session A/B against the P7 worker
 (commit `bf8abad`, per-port protocol), standard Go wasm, headless Chrome, n=800
 after 80 warmup, 64 B payload, 4 frames per stream. Three alternating pairs;
 medians:
@@ -314,13 +314,15 @@ Notes:
 
 - The unary win is the removed per-call `MessageChannel` creation + port
   transfer + teardown (a JS-only echo measured ~10 µs). Streams save one
-  channel per stream; the 8-byte port header is written into the reused marshal
-  buffer, so framing adds no allocation.
+  channel per stream.
 - Port 0 is global (startup Done, pushes, parse errors); request ports start
   at 1. A completed unary's trailing Done is dropped by port.
-- Keep `rpc.ResponseHeaderBytes`, `web/frame.go`'s `responseFrameHeader` and
-  `lib/bridge/response_frame.dart`'s `kResponseHeaderBytes` in sync.
-- The request/response framing is internal to a bridge+worker release; the
+- Follow-up: the original `[int64 LE port][Response]` header was replaced by
+  the `Response.request_port` protobuf field. The port is now part of the
+  shared ring/envelope payload itself, so `rpc.ResponseHeaderBytes`,
+  `web/frame.go`'s framing and `response_frame.dart` are gone; the
+  measurements above are unchanged for the port-routing benefit.
+- The request/response protocol is internal to a bridge+worker release; the
   worker URL is versioned, so a new bridge loads the matching worker.
 - Cross-checked on the then-current TinyGo release worker (`-panic=trap -opt=2
   -gc=precise`): unary p50 0.135 ms, SAB 4-frame stream p50 0.16 ms, zero ring

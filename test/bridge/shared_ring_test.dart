@@ -69,6 +69,13 @@ class FakeRingMemory implements SharedRingMemory {
       Uint8List.fromList(bytes.sublist(byteOffset, byteOffset + length));
 }
 
+/// Collects every currently-published frame, copying it out of the ring.
+List<List<int>> drainAll(SharedRingReader reader) {
+  final frames = <List<int>>[];
+  reader.drainEach((frame) => frames.add(List<int>.of(frame)));
+  return frames;
+}
+
 void main() {
   test('drains published frames in order', () {
     final memory = FakeRingMemory(slots: 4, slotBytes: 64);
@@ -77,7 +84,7 @@ void main() {
     memory.publish([6]);
 
     final reader = SharedRingReader(memory: memory, slots: 4, slotBytes: 64);
-    final frames = reader.drain();
+    final frames = drainAll(reader);
 
     expect(frames, [
       [1, 2, 3],
@@ -92,20 +99,20 @@ void main() {
     final reader = SharedRingReader(memory: memory, slots: 2, slotBytes: 32);
 
     memory.publish([10]);
-    expect(reader.drain(), [
+    expect(drainAll(reader), [
       [10],
     ]);
 
     memory.publish([20]);
     memory.publish([30]);
-    expect(reader.drain(), [
+    expect(drainAll(reader), [
       [20],
       [30],
     ]);
 
     // Cursor wrapped back to slot 0.
     memory.publish([40]);
-    expect(reader.drain(), [
+    expect(drainAll(reader), [
       [40],
     ]);
     expect(memory.used, 0);
@@ -114,7 +121,7 @@ void main() {
   test('drain with an empty ring returns nothing', () {
     final memory = FakeRingMemory(slots: 2, slotBytes: 32);
     final reader = SharedRingReader(memory: memory, slots: 2, slotBytes: 32);
-    expect(reader.drain(), isEmpty);
+    expect(drainAll(reader), isEmpty);
   });
 
   test('drain snapshots the pending count and leaves later frames queued', () {
@@ -123,13 +130,13 @@ void main() {
     memory.publish([2]);
 
     final reader = SharedRingReader(memory: memory, slots: 4, slotBytes: 32);
-    expect(reader.drain(), [
+    expect(drainAll(reader), [
       [1],
       [2],
     ]);
 
     memory.publish([3]);
-    expect(reader.drain(), [
+    expect(drainAll(reader), [
       [3],
     ]);
   });
@@ -147,23 +154,6 @@ void main() {
     reader.drainEach((frame) => got.add(frame[0]));
 
     expect(got, [7], reason: 'the frame is parsed before consume()');
-    expect(memory.used, 0);
-  });
-
-  test('drain copies frames out of shared memory', () {
-    final memory = FakeRingMemory(
-      slots: 2,
-      slotBytes: 16,
-      reuseOnConsume: true,
-    );
-    memory.publish([9]);
-    final reader = SharedRingReader(memory: memory, slots: 2, slotBytes: 16);
-
-    final frames = reader.drain();
-
-    expect(frames, [
-      [9],
-    ], reason: 'returned frames must not alias a slot the producer can reuse');
     expect(memory.used, 0);
   });
 }

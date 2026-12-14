@@ -318,38 +318,7 @@ class Bridge extends ChangeNotifier {
     if (policy == null || policy.strategy == Backpressure.none) {
       return controller.stream;
     }
-    if (policy.strategy == Backpressure.block) {
-      // Grant the initial credit window so the Go producer can start.
-      unawaited(_sendFlowCredit(nativePort, policy.bufferSize));
-    }
-    return applyBackpressure(
-      controller.stream,
-      policy,
-      onDemand: policy.strategy == Backpressure.block
-          ? (credits) => unawaited(_sendFlowCredit(nativePort, credits))
-          : null,
-    );
-  }
-
-  /// Sends a block-strategy credit grant to the Go producer over the existing
-  /// envelope (reserved [kFlowCreditPath], no wire-format change).
-  Future<void> _sendFlowCredit(int port, int credits) async {
-    if (credits <= 0) {
-      return;
-    }
-    final payload = Uint8List(12);
-    final view = ByteData.sublistView(payload);
-    view.setInt64(0, port, Endian.little);
-    view.setInt32(8, credits, Endian.little);
-    try {
-      await rpc(
-        Request(
-          rpcRequest: RpcRequest(path: kFlowCreditPath, payload: payload),
-        ),
-      );
-    } catch (e) {
-      _log.warning('flow credit failed: $e');
-    }
+    return applyBackpressure(controller.stream, policy);
   }
 
   Response pointerAddressToResponse(dynamic pointerAddr) {
