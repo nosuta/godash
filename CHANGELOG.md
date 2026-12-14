@@ -1,4 +1,4 @@
-## Unreleased
+## 2.9.10
 
 * Remove the unused lossless `Backpressure.block` strategy, the reserved
   `/godash.flow/Credit` RPC path and `rpc.FlowGate`. It had no consumer, and
