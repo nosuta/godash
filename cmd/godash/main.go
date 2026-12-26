@@ -24,11 +24,29 @@ Usage:
   godash help                        Show this help
   godash --version                   Print the godash version
 
+Global flag (accepted anywhere before a literal "--"):
+  --go <path>                        Use this Go binary instead of "go" on PATH
+                                     (same as GODASH_GO env or GODASH_GO in custom.mk)
+
 Run "godash help <subcommand>" for details on a specific subcommand.
 `
 
 func main() {
 	args := os.Args[1:]
+	// --go is godash's own global flag (see usage): consume it before
+	// dispatch so subcommands that forward arguments to Flutter never see
+	// it, unless it appears after a literal "--". It selects the Go binary
+	// through GODASH_GO, the same channel custom.mk uses.
+	rest, goBin, err := extractGoFlag(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "godash: %v\n\n", err)
+		printHelp(nil)
+		os.Exit(1)
+	}
+	if goBin != "" {
+		_ = os.Setenv(goBinaryEnv, goBin)
+	}
+	args = rest
 	if len(args) == 0 {
 		runScaffold(os.Args[1:])
 		return
@@ -117,7 +135,12 @@ Idempotent: safe to re-run.`,
 Every argument after the mode is forwarded to Flutter, for example:
   godash web run --web-port 9999 --web-hostname 0.0.0.0
 A literal -- also separates godash flags from Flutter flags. The web target
-always uses -d web-server, so -d/--device-id is rejected.`,
+always uses -d web-server, so -d/--device-id is rejected. Godash's own
+global --go <path> flag is consumed by godash unless it comes after --.
+GODASH_GOWASM=stackswitch (Go 1.28+, selected via --go) builds the worker
+with WebAssembly stack switching; the engine must enable it (e.g. Chrome
+--js-flags=--wasm-wasmfx) or the module is rejected at load, so it is off
+by default.`,
 	},
 	"android": {
 		summary: "Build an Android target",
@@ -187,6 +210,6 @@ the project is a git repository.`,
 	"doctor": {
 		summary: "Check required tools",
 		body: `Verifies that go, flutter, dart, git, protoc, npm, perl and Chrome
-are installed.`,
+are installed. The go check honours --go / GODASH_GO.`,
 	},
 }

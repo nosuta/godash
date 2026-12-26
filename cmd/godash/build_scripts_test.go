@@ -178,6 +178,29 @@ func TestWebBuildUsesStandardGo(t *testing.T) {
 	}
 }
 
+// TestWasmScriptsGoWasmOptIn guards the GODASH_GOWASM opt-in (stackswitch,
+// Go 1.28+): unset leaves both worker builds byte-identical to the plain
+// standard-Go commands, set adds GOWASM only to the worker build commands.
+func TestWasmScriptsGoWasmOptIn(t *testing.T) {
+	t.Setenv(godashGoWasmEnv, "")
+	for name, s := range map[string]string{"release": wasmStdScript(), "full": wasmFullScript()} {
+		if strings.Contains(s, "GOWASM=") {
+			t.Errorf("%s must not set GOWASM by default:\n%s", name, s)
+		}
+	}
+
+	t.Setenv(godashGoWasmEnv, "stackswitch")
+	for name, s := range map[string]string{"release": wasmStdScript(), "full": wasmFullScript()} {
+		if !strings.Contains(s, "GOWASM='stackswitch' GOOS=js GOARCH=wasm go build") {
+			t.Errorf("%s must build the worker with GOWASM=stackswitch:\n%s", name, s)
+		}
+	}
+	// The activation must not leak into non-worker scripts.
+	if strings.Contains(protoShellScript(), "GOWASM=") {
+		t.Errorf("proto script must not set GOWASM:\n%s", protoShellScript())
+	}
+}
+
 // TestWebBuildSplitsWasm guards the Cloudflare Pages 25 MiB file limit: every
 // release/debug worker build writes chunked parts and a manifest.
 func TestWebBuildSplitsWasm(t *testing.T) {

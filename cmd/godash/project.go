@@ -13,6 +13,7 @@ import (
 type projectEnv struct {
 	Root              string // project root (working directory)
 	GodashPath        string // path to the godash repository (may be empty for version deps)
+	GoBinary          string // Go binary to run: GODASH_GO env/--go flag, then custom.mk GODASH_GO, then "go"
 	GoModule          string // Go module name from go/go.mod (e.g. "myapp")
 	NativeInternalDir string // resolved native_internal plugin directory
 	MaterializeNative bool   // copy native_internal from the godash module tree
@@ -78,6 +79,19 @@ func loadProjectEnvAt(dir, godashPathOverride string) (*projectEnv, error) {
 	}
 	if v, ok := customMk["NDK_PATH"]; ok {
 		env.NDKPath = v
+	}
+
+	// Go binary: GODASH_GO environment (the --go flag sets it) > GODASH_GO
+	// in custom.mk > "go" on PATH. Mirroring a custom.mk-only value into
+	// the environment keeps one source of truth, so the shell runners'
+	// Go shim (shell.go) and doctor observe the project's choice without
+	// threading projectEnv through every call site.
+	{
+		envVal := strings.TrimSpace(os.Getenv(goBinaryEnv))
+		env.GoBinary = resolveGoBinary(envVal, customMk["GODASH_GO"], cwd)
+		if envVal == "" && strings.TrimSpace(customMk["GODASH_GO"]) != "" {
+			_ = os.Setenv(goBinaryEnv, env.GoBinary)
+		}
 	}
 
 	// godash path: override > custom.mk > env > default

@@ -304,9 +304,13 @@ func wasmExecScript() string {
 // `debug` tag selects the debug main variant (slog.LevelDebug), so `godash web
 // run` keeps the verbose per-RPC logs while the release build stays at INFO and
 // the noisy ones (now Debug) are suppressed.
+//
+// gowasmEnvPrefix adds an opt-in GOWASM=stackswitch (Go 1.28+) for the build
+// only; it stays off by default because no browser engine enables stack
+// switching by default yet, so such a module would be rejected at load.
 func wasmFullScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
-GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker.wasm
+` + gowasmEnvPrefix() + `GOOS=js GOARCH=wasm go build -C go -tags debug -ldflags='-w -s' -o ../web/worker.wasm
 ` + splitWasmScript() + updateGoBuildVersionScript()
 }
 
@@ -334,10 +338,11 @@ fi
 
 // wasmStdScript builds the release worker with the standard Go toolchain. Its
 // heap grows by the GC goal and runtime/debug.SetMemoryLimit is honoured, which
-// keeps a long-lived worker's wasm memory bounded.
+// keeps a long-lived worker's wasm memory bounded. gowasmEnvPrefix may add
+// an opt-in GOWASM=stackswitch (see wasmFullScript).
 func wasmStdScript() string {
 	return wasmExecScript() + "\n" + `go mod -C go download
-GOOS=js GOARCH=wasm go build -C go -ldflags='-w -s' -o ../web/worker.wasm
+` + gowasmEnvPrefix() + `GOOS=js GOARCH=wasm go build -C go -ldflags='-w -s' -o ../web/worker.wasm
 ` + splitWasmScript() + updateGoBuildVersionScript()
 }
 

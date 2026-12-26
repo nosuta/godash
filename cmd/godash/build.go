@@ -18,6 +18,7 @@ func envShell(e *projectEnv) string {
 		materialize = "1"
 	}
 	lines := []string{
+		export("GODASH_GO", e.GoBinary),
 		export("GODASH_NATIVE_DIR", e.NativeInternalDir),
 		export("GODASH_MATERIALIZE_NATIVE", materialize),
 		export("GO_MODULE", e.GoModule),
@@ -90,6 +91,11 @@ func rejectDeviceArgs(args []string) error {
 func runWeb(args []string) {
 	env, err := loadProjectEnv("")
 	if err != nil {
+		fatalf("%v", err)
+	}
+	// Fail before generating/building anything when stackswitch was
+	// requested from a pre-1.28 toolchain (see checkGoWasmVersion).
+	if err := checkGoWasmVersion(); err != nil {
 		fatalf("%v", err)
 	}
 	mode := "build"

@@ -52,6 +52,9 @@ func readModuleName(dir string) (string, error) {
 			return strings.TrimSpace(strings.TrimPrefix(line, "module")), nil
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return "", fmt.Errorf("read go.mod: %w", err)
+	}
 	return "", fmt.Errorf("no module line in go.mod")
 }
 

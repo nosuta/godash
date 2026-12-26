@@ -17,6 +17,7 @@ func runShellTask(label, cwd, script string) error {
 	var buf bytes.Buffer
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = cwd
+	cmd.Env = goShellEnv()
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 
@@ -56,6 +57,7 @@ func runShellTask(label, cwd, script string) error {
 func runShellPipe(cwd, script string) error {
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = cwd
+	cmd.Env = goShellEnv()
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -67,6 +69,7 @@ func runShellPipe(cwd, script string) error {
 func runShellSimple(cwd, script string) (string, error) {
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = cwd
+	cmd.Env = goShellEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

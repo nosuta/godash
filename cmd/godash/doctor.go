@@ -44,8 +44,13 @@ func checkDeps() bool {
 }
 
 func (t tool) detect() bool {
-	args := append([]string{t.name}, t.check...)
-	return exec.Command(args[0], args[1:]...).Run() == nil
+	name := t.name
+	if name == "go" {
+		// Honour --go / GODASH_GO so doctor checks the toolchain the
+		// build scripts will actually run.
+		name = goBinaryFromEnv()
+	}
+	return exec.Command(name, t.check...).Run() == nil
 }
 
 func checkChrome() bool {

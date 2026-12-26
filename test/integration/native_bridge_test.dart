@@ -7,7 +7,9 @@
 // them through FreeBytesContainer), the zero-copy request path and the hot ABI.
 //
 // Skipped automatically when there is no Go toolchain or the platform is not a
-// supported native host.
+// supported native host. Set GODASH_GO to a Go binary path (or a PATH name
+// such as go1.28rc1) to build the backend with a specific toolchain, matching
+// the godash CLI's --go flag.
 library;
 
 import 'dart:async';
@@ -26,9 +28,11 @@ import 'package:godash/pb/core.pb.dart';
 
 const _echoPath = '/bench.EchoService/Echo';
 
+final String _goBinary = Platform.environment['GODASH_GO'] ?? 'go';
+
 bool _goAvailable() {
   try {
-    return Process.runSync('go', ['version']).exitCode == 0;
+    return Process.runSync(_goBinary, ['version']).exitCode == 0;
   } catch (_) {
     return false;
   }
@@ -54,12 +58,13 @@ void main() {
       final dir = Directory('${Directory.systemTemp.path}/godash_native_test');
       dir.createSync(recursive: true);
       final result = await Process.run(
-        'go',
+        _goBinary,
         ['build', '-buildmode=c-shared', '-o', _libPath, './benchmark/native'],
         workingDirectory: _root,
       );
       if (result.exitCode != 0) {
-        throw StateError('go build failed:\n${result.stdout}\n${result.stderr}');
+        throw StateError(
+            '$_goBinary build failed:\n${result.stdout}\n${result.stderr}');
       }
       dyn = DynamicLibrary.open(_libPath);
       lib = NativeLibrary(dyn);
