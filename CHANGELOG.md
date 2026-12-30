@@ -1,3 +1,14 @@
+## 2.9.12
+
+* The scaffold template no longer declares a redundant direct `ffi`
+  dependency: scaffolded apps never import `package:ffi`, and the godash
+  package already declares it for its own bridge code.
+* CI now detects a Dart API major-version bump in new stable SDKs:
+  `dart_api/check_sdk_major.sh` compares `DART_API_DL_MAJOR_VERSION`
+  between the vendored headers and the installed SDK (minor drift stays
+  tolerated), the Dart job runs it against the latest stable Flutter, and
+  the test workflow also runs weekly so bumps surface without a push.
+
 ## 2.9.11
 
 * The CLI can select the Go toolchain every godash script runs with `--go`
