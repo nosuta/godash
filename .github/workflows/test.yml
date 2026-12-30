@@ -4,6 +4,10 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # Weekly run so a Dart API major-version bump in a new stable SDK is
+  # detected even when nothing was pushed (see dart_api/check_sdk_major.sh).
+  schedule:
+    - cron: "0 6 * * 1"
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -114,6 +118,8 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Check vendored Dart API major version
+        run: ./dart_api/check_sdk_major.sh
       - name: Pub get
         run: flutter pub get
       - name: Analyze
