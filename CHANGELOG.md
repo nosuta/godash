@@ -1,3 +1,14 @@
+## 2.9.11
+
+* The CLI can select the Go toolchain every godash script runs with `--go`
+  (or the `GODASH_GO` environment variable); `doctor` checks the same
+  binary. `GODASH_GOWASM=stackswitch` opts the web worker builds into
+  `GOWASM` (Go 1.28+, off by default).
+* Web builds now download the SQLite Wasm 3.55.0 bundle (was 3.53.3), so
+  the current SQLite runtime is served next to the worker; the OPFS quota
+  workaround patch applied to the async proxy is unchanged.
+* Updated Go dependencies.
+
 ## 2.9.10
 
 * Remove the unused lossless `Backpressure.block` strategy, the reserved

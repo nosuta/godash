@@ -356,11 +356,11 @@ func updateGoBuildVersionScript() string {
 // relevant files into web/.
 func sqliteDownloadScript() string {
 	return `
-curl -L -o /tmp/sqlite-wasm.zip https://sqlite.org/2026/sqlite-wasm-3530300.zip
+curl -L -o /tmp/sqlite-wasm.zip https://sqlite.org/2026/sqlite-wasm-3550000.zip
 unzip -o /tmp/sqlite-wasm.zip -d /tmp/sqlite-wasm
-cp /tmp/sqlite-wasm/sqlite-wasm-3530300/jswasm/sqlite3.js web/sqlite3.js
-cp /tmp/sqlite-wasm/sqlite-wasm-3530300/jswasm/sqlite3.wasm web/sqlite3.wasm
-cp /tmp/sqlite-wasm/sqlite-wasm-3530300/jswasm/sqlite3-opfs-async-proxy.js web/sqlite3-opfs-async-proxy.js
+cp /tmp/sqlite-wasm/sqlite-wasm-3550000/jswasm/sqlite3.js web/sqlite3.js
+cp /tmp/sqlite-wasm/sqlite-wasm-3550000/jswasm/sqlite3.wasm web/sqlite3.wasm
+cp /tmp/sqlite-wasm/sqlite-wasm-3550000/jswasm/sqlite3-opfs-async-proxy.js web/sqlite3-opfs-async-proxy.js
 rm -rf /tmp/sqlite-wasm /tmp/sqlite-wasm.zip
 `
 }
